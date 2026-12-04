@@ -1,107 +1,116 @@
 function c = rd_config(profile)
-%RD_CONFIG All inputs of the frozen-sea RIS versus no-RIS comparison.
+%RD_CONFIG All inputs of the dynamic-sea RIS versus no-RIS study (v5).
 %   c = rd_config()          production settings (README / 算法与图件说明.md)
-%   c = rd_config('smoke')   tiny end-to-end check written to results/smoke
+%   c = rd_config('smoke')   fast end-to-end check written to results/smoke
 %
-%   Optics, LC array, device limits, water, beam, phase families, receiver
-%   jitter / angle error and the EGG x Gamma-Gamma channel are inherited
-%   unchanged from RIS_phase (rp_stage2_config). Only the fields set below
-%   are new or changed. Edit the returned structure and pass it to rd_run(c).
+%   Key v5 capabilities:
+%     1. 99.9% incident-spot tile truncation (c.ris.spotCoverage = 0.999)
+%     2. Direct link-budget optimal spot & phase synthesis (no 19-grid enumeration)
+%     3. Causal pose prediction under LC/sensor/driver latency + effective jitter
+%     4. Global RX service-region analysis and Route A vs Route B benchmark
 if nargin==0, profile = 'production'; end
 profile = validatestring(profile,{'production','smoke'});
 rd_setup();
-c = rp_stage2_config();                 % RIS_phase stage-two model (read-only)
+c = rp_stage2_config();                 % RIS_phase stage-two optical constants (read-only)
 paths = rd_setup();                     % keep RIS_dynamic first on the path
-c.version = 'ris-dynamic-v4';
+c.version = 'ris-dynamic-v5';
 c.profile = profile;
 c.paths = paths;
 c.output = fullfile(paths.dynamic,'results');
 c.cache.enabled = true;
-c.cache.folder = fullfile(c.output,'cache');   % never inside RIS_phase
+c.cache.folder = fullfile(c.output,'cache');
 
-%% Geometry: TX 10 m under the calm board, RX plane z above the calm RIS centre
-c.scene.incidenceDeg = 40;              % calm-sea water-side incidence of the TX axis (deg)
-c.scene.distancesM = [10 20 30 50];     % RX plane height above the calm LC-screen centre (m)
-c.main.distanceM = 30;                  % Fig1-3, Fig6: one height ...
-c.main.windMps = 9;                     % ... and one sea state of the grid below
+%% Geometry & 99.9% incident-spot tile truncation
+c.scene.incidenceDeg = 40;              % calm-sea water-side incidence of TX axis (deg)
+c.scene.distancesM = [10 20 30 50];     % RX plane height above calm LC-screen centre (m)
+c.main.distanceM = 30;                  % Fig1-3, Fig6 main height
+c.main.windMps = 9;                     % main sea state
 az = deg2rad(c.reachability.incidenceAzimuthDeg);
 beam = [sind(c.scene.incidenceDeg)*cos(az);sind(c.scene.incidenceDeg)*sin(az); ...
     cosd(c.scene.incidenceDeg)];
-c.geometry.rotationXYDeg = [-asind(beam(2)),atan2d(beam(1),beam(3))];   % = rp_stage2_scene
+c.geometry.rotationXYDeg = [-asind(beam(2)),atan2d(beam(1),beam(3))];
 c.reachability.incidencePolarDeg = c.scene.incidenceDeg;
-c.tx.trackBoard = true;                 % TX stays put but re-points at the moving lower face
+c.tx.trackBoard = true;                 % TX re-points at the (predicted) board centre
+c.array.spotCoverage = 0.999;           % retain minimal tiles covering 99.9% of incident spot
 
-%% Sea: one directional sea per wind; ONE frozen instant drives board and surface
-c.sea.windsMps = [3 9 12];              % RIS_float accepts 3-25 m/s
+%% Sea: directional Neumann sea driving 6-DOF board motion and rough surface
+c.sea.windsMps = [3 9 12];              % RIS_float range: 3-25 m/s
 c.sea.windDirectionDeg = 50;
-c.sea.freezeTimeS = 15;                 % frozen optical instant inside the motion record (s)
+c.sea.freezeTimeS = 15;                 % optical evaluation instant inside motion record (s)
 c.ris.windAngleDeg = c.sea.windDirectionDeg;
 c.ris.duration = 20; c.ris.dt = 0.05; c.ris.startTime = 25; c.ris.seed = 600;
 
-%% Receiver: one physical RX shared by all five links
-c.rx.placement = 'frozen';              % 'frozen': inside the RIS-reachable cone of the frozen
-                                        % board; 'calm': cone of the motionless board
-c.rx.carrierMargin = 0.03;              % move the RX into the reachable cone (direction cosines)
-c.study.fovHalfAngleRad = 0.130;        % RIS_phase Fig2/3 FOV
-c.study.samples = 8192;                 % jitter / angle-error Sobol samples (paired, all links)
-c.study.turbulence = 'weak';            % overwritten per row of c.metrics.turbulence
+%% Phase-modulation latency & pose prediction (Requirement 3)
+% Hardware latency budget: T_acq 5-10 ms, T_cmp 1-5 ms, T_com 1-5 ms, LC t_r 10-60 ms
+c.delay.profile = 'nominal';            % 'ideal' (0 ms) | 'min' (15.2 ms) | 'nominal' (42.0 ms) | 'max' (68.9 ms)
+c.delay.predictor = 'auto';             % 'ideal' | 'hold' | 'cv' | 'ca' | 'ar' | 'harmonic' | 'auto'
+c.delay.sensorPosStdM = 0.002;          % 2 mm position measurement noise
+c.delay.sensorAngleStdDeg = 0.05;       % 0.05 deg IMU attitude measurement noise
+
+%% Receiver & global service-region grid (Requirement 2)
+c.rx.placement = 'frozen';              % 'frozen' or 'calm'
+c.rx.coneAnchor = 'edge';               % 'edge' (normal-ward + margin) or 'center' (wave-robust centre)
+c.rx.carrierMargin = 0.03;              % inward direction-cosine margin for 'edge'
+c.service.gridBins = 81;                % world exit direction-cosine grid resolution
+c.study.fovHalfAngleRad = 0.130;        % receiver FOV half-angle (rad)
+c.study.samples = 8192;                 % paired Sobol jitter / pointing-error samples
+c.study.turbulence = 'weak';
 c.study.atmosphere = 'weak';
 
-%% RIS phase designs (RIS_phase families, aimed at the common RX)
+%% Direct optimal RIS phase synthesis (Requirement 1, replacing 19-width grid enumeration)
 c.design.families = {'flat_top','robust'};
-c.design.widthsM = [.04 .06 .08 .10 .13 .16 .20 .25 .30];   % target spot widths (m)
-% Spot feasibility (RIS_phase): c.study.minimumWidthM, c.study.maximumAxisRatio, r50 >= 2 cm.
+c.design.anchorPowersDBm = [20 30 42 48 56];   % operating SNR anchors for unique w*(P_t) synthesis
+c.design.mergeToleranceM = 0.015;              % merge direct optimal widths within 1.5 cm
+c.design.optimizeExponent = false;             % true: joint 2D (w*, k*) optimization for Robust
 
-%% Complex field: rp_wave per tile, beamlet spectral windows, neighbour coherence
-c.wave.receiverHalfWidthM = 0.55;       % map covers RX +- 5 sigma_p jitter + aperture
-c.wave.pixelsPerRadius = 4;             % pixel <= aperture radius / 4
+%% Complex field: Fresnel/CZT per active tile, neighbour-ring pixel coherence
+c.wave.receiverHalfWidthM = 0.60;       % map covers RX +- 5 sigma_eff + aperture (including wide optimal spots)
+c.wave.pixelsPerRadius = 4;
 c.wave.minBins = 128; c.wave.maxBins = 256;
-c.wave.beamletGuardLobes = 64;          % spectral guard around each tile beamlet (lobes of lambda/d)
-c.wave.coherentNeighbours = 2;          % exact pixel-averaged cross terms up to this tile ring
-c.mc.photons = 3e5;                     % rp_mc packets: scattered halo of the complex field
+c.wave.beamletGuardLobes = 64;
+c.wave.coherentNeighbours = 2;
+c.mc.photons = 3e5;                     % scattered halo packets in rp_mc
 
-%% Monte Carlo of the RIS links (independent check of the complex field)
+%% Independent Monte Carlo validation & rough-sea direct link
 c.validation.photons = 1e6;
 c.validation.seedOffset = 7919;
-c.grid.bins = [100 100]; c.grid.planeScale = 1;   % wris_mc internal histograms only
-
-%% No-RIS direct link: HG Monte Carlo through the frozen rough surface only
+c.grid.bins = [100 100]; c.grid.planeScale = 1;
 c.direct.photons = 2e6;
 c.direct.seedOffset = 31337;
-c.dynamic.chunkSize = 1e5;              % packets per MC chunk (all Monte Carlo runs)
-c.surface.gridStep = 0.0125;            % m, height-field sampling
-c.surface.gridHalfWidth = 3;            % m around the beam crossing; exact Fourier sum outside
-c.surface.marchStep = 0.02;             % m, minimum ray-march step
-c.surface.rootTolerance = 2e-6;         % m, crossing bisection tolerance
-c.surface.crestBlocking = true;         % transmitted rays that re-enter a crest are lost
-c.compress.positionM = 2e-3;            % packet merging cell on the receiver plane
-c.compress.directionCos = 2e-3;         % packet merging step in direction cosines
-c.capture.maxPairs = 2e6;               % sample x packet block size (memory)
-c.maps.halfWidthM = 0.6;                % direct-link map around the RX
+c.dynamic.chunkSize = 1e5;
+c.surface.gridStep = 0.0125;
+c.surface.gridHalfWidth = 3;
+c.surface.marchStep = 0.02;
+c.surface.rootTolerance = 2e-6;
+c.surface.crestBlocking = true;
+c.compress.positionM = 2e-3;
+c.compress.directionCos = 2e-3;
+c.capture.maxPairs = 2e6;
+c.maps.halfWidthM = 0.6;
 c.maps.bins = 161;
 
-%% Post-processing only (changing these never triggers a recomputation)
+%% Post-processing (changing these never invalidates optical checkpoints)
 c.metrics.powerDBm = -10:0.5:90;
 c.metrics.turbulence = {'weak','weak';'strong','weak';'weak','strong';'strong','strong'};
-                                        % {ocean EGG, atmosphere GG}; row 1 = main channel
-c.metrics.order = 64;                   % rp_fading_response log-grid refinement
-c.metrics.policy = 'per_power';         % RIS_phase Fig2/3: reselect the phase at each power;
-                                        % 'design_power': freeze the choice at designPowerDBm
-c.metrics.designPowerDBm = 30;          % 1 W: maps, validation table, frozen policy
-c.rank.targets = [1e-3 1e-3];           % ABER, OP targets for the required-power ranking
-c.rank.toleranceDB = 0.5;               % optimizers within this of the best are co-winners
-c.rank.marginDB = 1;                    % "clearly better": ahead of every other link by this
+c.metrics.order = 64;
+c.metrics.policy = 'per_power';         % 'per_power': continuous direct w*(P_t); 'design_power': freeze at 30 dBm
+c.metrics.designPowerDBm = 30;
+c.rank.targets = [1e-3 1e-3];
+c.rank.toleranceDB = 0.5;
+c.rank.marginDB = 1;
 
 %% Run control
-c.run.resume = true;                    % reuse checkpoints whose inputs and code match
-c.run.parallel = false;                 % parfor over the designs of one condition
+c.run.resume = true;
+c.run.parallel = true;                  % uses parfor automatically when Parallel Computing Toolbox is present
 
 if strcmp(profile,'smoke')
     c.scene.distancesM = [10 30];
     c.sea.windsMps = 3;
     c.main.windMps = 3;
     c.ris.duration = 16;
-    c.design.widthsM = [.06 .12 .20];
+    c.design.anchorPowersDBm = [30 48];
+    c.design.mergeToleranceM = 0.025;
+    c.service.gridBins = 41;
     c.mc.photons = 3e4;
     c.validation.photons = 5e4;
     c.direct.photons = 5e4;
@@ -110,6 +119,7 @@ if strcmp(profile,'smoke')
     c.wave.maxBins = 128;
     c.surface.gridHalfWidth = 2;
     c.metrics.order = 32;
+    c.run.parallel = false;
     c.output = fullfile(paths.dynamic,'results','smoke');
     c.cache.folder = fullfile(c.output,'cache');
 end

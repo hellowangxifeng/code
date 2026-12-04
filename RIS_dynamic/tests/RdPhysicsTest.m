@@ -1,5 +1,5 @@
 classdef RdPhysicsTest < matlab.unittest.TestCase
-    %RDPHYSICSTEST Fast physics / bookkeeping checks of RIS_dynamic (no RIS_float, no wave run).
+    %RDPHYSICSTEST Fast physics, bookkeeping and v5 algorithm checks of RIS_dynamic.
     %   r = runtests('tests/RdPhysicsTest.m'); table(r)
     properties
         c
@@ -16,8 +16,6 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
 
     methods (Test)
         function parallelBeamCapture(tc)
-            % Uniform horizontal flux I_h along d, disc normal = d:
-            % captured = I_h * pi a^2 / d_z (RIS_phase projected-area rule).
             c = tc.c;
             theta = deg2rad(30);
             d = [sin(theta) 0 cos(theta)];
@@ -39,7 +37,6 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
         end
 
         function jitterMovesTheDisc(tc)
-            % An offset of 3.5a puts the disc completely outside a 4a-wide strip.
             c = tc.c;
             a = c.rx.apertureRadius;
             [pk,~] = uniformBeam([0 0 1],1e-3,0.12);
@@ -111,7 +108,6 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
         end
 
         function exactFovTailInMetrics(tc)
-            % Samples outside the FOV are replaced by the exact Rice mass p_F.
             c = tc.c;
             G = 0.01*rand(64,1);
             psi = [zeros(60,1);ones(4,1)];
@@ -127,8 +123,6 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
         end
 
         function neighbourCoherenceMatchesRisPhase(tc)
-            % With every pair inside the neighbour rings, the result equals
-            % RIS_phase/rp_pixel_intensity on the same dense fields.
             rng(3);
             pixels = 40; K = 9;
             fields = complex(randn(pixels,K),randn(pixels,K));
@@ -141,18 +135,18 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
             tc.verifyEqual(I,I0,'RelTol',1e-10,'AbsTol',1e-12);
         end
 
-        function selectionRules(tc)
-            % Flat and Robust minimise their own family; Max mean power maximises <P_r>.
+        function directSelectionMapsPreParameterTrajectory(tc)
             family = ["steering","flat_top","flat_top","robust","robust"];
-            A = [.4 .4; .1 .2; .2 .05; .3 .01; .05 .3];
-            O = A; M = repmat([1;2;3;4;5],1,2);
-            ch = rd_select(A,O,M,family,true(1,5),'per_power',1);
+            widths = [0, 0.04, 0.22, 0.04, 0.21];
+            traj = struct('flatABER',[0.05 0.20],'flatOP',[0.06 0.23], ...
+                'robustABER',[0.04 0.19],'robustOP',[0.05 0.22],'focusWidthM',0.04);
+            ch = rd_select(family,widths,true(1,5),'per_power',1,traj);
             tc.verifyEqual(squeeze(ch(2,:,1)),[1 1]);
             tc.verifyEqual(squeeze(ch(3,:,1)),[2 3]);
-            tc.verifyEqual(squeeze(ch(4,:,1)),[5 4]);
-            tc.verifyEqual(squeeze(ch(5,:,1)),[5 5]);
-            frozen = rd_select(A,O,M,family,true(1,5),'design_power',2);
-            tc.verifyEqual(squeeze(frozen(3,:,1)),[3 3]);
+            tc.verifyEqual(squeeze(ch(4,:,1)),[4 5]);
+            tc.verifyEqual(squeeze(ch(5,:,1)),[2 2]);
+            frozen = rd_select(family,widths,true(1,5),'design_power',2,traj);
+            tc.verifyEqual(squeeze(frozen(4,:,2)),[5 5]);
         end
 
         function requiredPowerRanking(tc)
@@ -166,6 +160,90 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
             tc.verifyTrue(r.aber.clear);
             tc.verifyEqual(r.aber.requiredDBm(1),Inf);
             tc.verifyEqual(r.aber.gainOverSteeringDB,15,'AbsTol',1e-9);
+        end
+
+        function activeTiles999PrunesBoardAndPreservesCone(tc)
+            c = tc.c;
+            g = calmRefBoard(c,30);
+            base999 = rd_active_tiles(c,g);
+            tc.verifyGreaterThanOrEqual(base999.coverageFraction,0.999);
+            tc.verifyLessThan(base999.tileCount,400);
+            tc.verifyGreaterThan(base999.tileCount,100);
+            incRef = rp_incident_field(c,g,base999.referenceXY);
+            tc.verifyEqual(base999.incidentPhaseRad,incRef.phaseRad,'AbsTol',1e-11);
+            [q0,cone] = rd_rx_direction(c,base999);
+            tc.verifyTrue(all(cone.lo<cone.hi));
+            tc.verifyLessThan(norm(q0),c.optics.nAir);
+        end
+
+        function directOptimalSynthesisBeatsGridCapAndQuantizes(tc)
+            c = tc.c;
+            c.rx.coneAnchor = 'center';   % ample directional headroom to verify >30 cm scaling
+            g = calmRefBoard(c,30);
+            base = rd_active_tiles(c,g);
+            q0 = rd_rx_direction(c,base);
+            [target,ok] = rp_carrier_landing(c,g,[0 0],q0);
+            tc.verifyTrue(ok);
+            [pLow,infoLow] = rd_design_direct(c,g,base,target,[],'flat_top','op',10^(25/10)/1000);
+            [pMid,infoMid] = rd_design_direct(c,g,base,target,[],'flat_top','op',10^(48/10)/1000);
+            [~,infoRob] = rd_design_direct(c,g,base,target,[],'robust','op',10^(48/10)/1000);
+            % Under larger effective jitter (e.g. sigma_eff = 12 cm), direct synthesis exceeds 30 cm
+            [~,infoWide] = rd_design_direct(c,g,base,target,[],'flat_top','op',10^(55/10)/1000, ...
+                struct('jitterCov',(0.12^2)*eye(2)));
+            tc.verifyGreaterThan(infoMid.requestedWidthM,infoLow.requestedWidthM);
+            tc.verifyGreaterThan(infoRob.requestedWidthM,0.16);
+            tc.verifyLessThan(infoRob.requestedWidthM,0.28);
+            tc.verifyGreaterThan(infoWide.requestedWidthM,0.30);
+            step = c.device.angleStepDeg;
+            tc.verifyLessThan(max(abs(pMid.commandDeg/step-round(pMid.commandDeg/step)),[],'all'),1e-9);
+            tc.verifyEqual(numel(pLow.unitIds),base.tileCount);
+        end
+
+        function latencyAndPosePredictorsBeatHoldOnWave(tc)
+            c = tc.c;
+            c.delay.sensorPosStdM = 0;
+            c.delay.sensorAngleStdDeg = 0;
+            Lmin = rd_latency(c,'min');
+            Lnom = rd_latency(c,'nominal');
+            Lmax = rd_latency(c,'max');
+            tc.verifyEqual(Lmin.horizonMs,15.1546,'AbsTol',0.1);
+            tc.verifyEqual(Lnom.horizonMs,42.0412,'AbsTol',0.1);
+            tc.verifyEqual(Lmax.horizonMs,68.9279,'AbsTol',0.1);
+
+            m = syntheticMotionRecord();
+            [predHold,stHold] = rd_predict(c,m,12.0,Lnom.horizonS,'hold');
+            [predAuto,stAuto] = rd_predict(c,m,12.0,Lnom.horizonS,'auto');
+            tc.verifyLessThan(norm(predAuto.R.'*predAuto.R-eye(3),'fro'),1e-12);
+            tc.verifyLessThan(stAuto.rmsAngleDeg,0.5*stHold.rmsAngleDeg);
+            tc.verifyLessThan(predAuto.angleErrorDeg,predHold.angleErrorDeg);
+        end
+
+        function effectiveJitterAndPoseProgramTransfer(tc)
+            c = tc.c;
+            gTrue = calmRefBoard(c,30);
+            base = rd_active_tiles(c,gTrue);
+            q0 = rd_rx_direction(c,base);
+            [target,~] = rp_carrier_landing(c,gTrue,[0 0],q0);
+            lat = rd_latency(c,'nominal');
+            poseCov = diag([1e-4 1e-4 1e-4 deg2rad(0.2)^2 deg2rad(0.2)^2 deg2rad(0.1)^2]);
+            jit = rd_effective_jitter(c,gTrue,base,target,lat,poseCov,zeros(6,6));
+            tc.verifyGreaterThan(jit.sigmaIsoM,c.study.positionSigmaM);
+            tc.verifyGreaterThan(jit.attitudeSensitivityCmPerDeg(1),15);
+            tc.verifyLessThan(jit.attitudeSensitivityCmPerDeg(1),35);
+
+            gDesign = gTrue;
+            ang = deg2rad(0.3);
+            gDesign.RRis = [cos(ang) 0 sin(ang);0 1 0;-sin(ang) 0 cos(ang)];
+            gDesign.sourceLocal = gDesign.RRis.'*(gDesign.pTx-gDesign.pRis);
+            gDesign.directionLocal = gDesign.RRis.'*gDesign.dTx;
+            baseD = rd_active_tiles(c,gDesign);
+            pDesign = rd_phase(c,gDesign,baseD,'robust',0.20,target);
+            aDummy = struct('referenceXY',base.allCenters,'unitCenters',base.allCenters, ...
+                'unitDirectPowerW',ones(1600,1)*1e-4,'lcXY',[0 0],'qIn',[0.3 -0.4], ...
+                'powerW',1e-3,'unitId',base.unitIds(1));
+            [pEval,rWave] = rd_apply_program(c,gTrue,aDummy,[],pDesign,base);
+            tc.verifyEqual(pEval.commandDeg,pDesign.commandDeg);
+            tc.verifyTrue(rWave.valid(1));
         end
     end
 end
@@ -205,7 +283,6 @@ g = struct('RTx',R,'dTx',R(:,3),'pTx',[0;0;-5]);
 end
 
 function sea = flatSurface()
-% Still-water plane z = 0 through the same rough-surface interface code.
 motion.parameters.startTime = 0;
 motion.wave = struct('omega',0,'coefficient',0,'kx',0,'ky',0);
 settings = struct('gridStep',1,'gridHalfWidth',0,'marchStep',1,'rootTolerance',1e-9);
@@ -216,4 +293,30 @@ function m = toySea()
 m.parameters.startTime = 0;
 m.wave = struct('omega',[1.1;2.0;3.1],'kx',[0.6;1.5;-2.4],'ky',[0.2;-0.9;1.7], ...
     'coefficient',[0.05;0.02i;0.01-0.005i]);
+end
+
+function g = calmRefBoard(c,z)
+g = wris_reference(c);
+g.sourceLocal = g.RRis.'*(g.pTx-g.pRis);
+g.directionLocal = g.RRis.'*g.dTx;
+g.hIn = c.ris.thickness*c.optics.screenFraction;
+g.hOut = c.ris.thickness-g.hIn;
+g.zTop = c.ris.thickness;
+g.rxPlaneZ = g.pRis(3)+g.hIn+z;
+g.rxDesired = [g.pRis(1:2);g.rxPlaneZ];
+g.time = 0;
+g.incidenceDeg = acosd(g.directionLocal(3));
+end
+
+function m = syntheticMotionRecord()
+t = 0:0.02:15;
+nt = numel(t);
+p = [0.08*sin(2*pi*0.25*t); 0.05*cos(2*pi*0.31*t); 0.15*sin(2*pi*0.38*t+0.3)];
+R = zeros(3,3,nt);
+for k = 1:nt
+    roll = deg2rad(4.0*sin(2*pi*0.35*t(k))+1.2*cos(2*pi*0.52*t(k)));
+    pitch = deg2rad(3.2*cos(2*pi*0.29*t(k)+0.4));
+    R(:,:,k) = RIS_rotation([roll;pitch;0]);
+end
+m = struct('t',t,'bottomCenter',p,'rotationMatrix',R);
 end

@@ -1,34 +1,28 @@
-%% RIS_dynamic one-click entry: frozen rough sea, floating RIS vs no-RIS link
-% Press F5. Compute and plotting are decoupled: the computation writes
-% results/ris_dynamic.mat (plus checkpoints and CSV tables), the plots only
-% read that file. See 算法与图件说明.md for the model and every figure.
+%% RIS_dynamic one-click entry (v5): direct optimal synthesis, 99.9% spot-covered tiles,
+%  causal pose-latency prediction, global RX service region & Route A/B benchmark.
+%  Press F5. Compute and plotting are decoupled: rd_run writes results/ris_dynamic.mat
+%  plus CSV tables; plot_ris_dynamic only reads that file.
 clear; clc;
 here = fileparts(mfilename('fullpath'));
 addpath(fullfile(here,'algorithm'),fullfile(here,'plots'));
 rd_setup();
 
 %% ---------------- choices ----------------
-profile   = 'production';   % 'smoke' = short end-to-end check (results/smoke)
-doCompute = true;           % false: only redraw figures from the saved MAT
+profile   = 'production';   % 'smoke' = fast end-to-end check (results/smoke)
+doCompute = true;           % false: only redraw figures from saved MAT
 doPlot    = true;
 
 %% ---------------- parameters (defaults in algorithm/rd_config.m) ----------------
 c = rd_config(profile);
-% c.scene.distancesM     = [10 20 30 50];  % RX plane above the calm RIS centre (m)
-% c.sea.windsMps         = [3 9 12];       % sea states, 3-25 m/s
-% c.main.distanceM       = 30;             % Fig1-3, Fig6 condition (must be in the grids)
-% c.main.windMps         = 9;
-% c.sea.freezeTimeS      = 15;             % frozen sea instant (s)
-% c.design.widthsM       = [.04 .06 .08 .10 .13 .16 .20 .25 .30];  % Flat/Robust target widths
-% c.study.fovHalfAngleRad = 0.130;         % FOV half-angle (rad)
-% c.validation.photons   = 1e6;            % MC check of the complex field
-% c.direct.photons       = 2e6;            % no-RIS rough-surface MC
-% c.metrics.policy       = 'per_power';    % or 'design_power' (one phase for all powers)
-% c.run.parallel         = true;           % parfor over the designs of one condition
+% c.array.spotCoverage   = 0.999;          % 99.9% incident-spot tile truncation
+% c.delay.profile        = 'nominal';      % 'ideal' | 'min' (15.2 ms) | 'nominal' (42.0 ms) | 'max' (68.9 ms)
+% c.delay.predictor      = 'auto';         % 'ideal' | 'hold' | 'cv' | 'ca' | 'ar' | 'harmonic' | 'auto'
+% c.rx.coneAnchor        = 'edge';         % 'edge' (normal-ward) or 'center' (all-time wave centre)
+% c.scene.distancesM     = [10 20 30 50];  % RX plane height above calm RIS centre (m)
+% c.sea.windsMps         = [3 9 12];       % sea states (m/s)
+% c.run.parallel         = true;           % parfor over RIS programs when Parallel Toolbox is installed
 
-plotOptions = struct();                      % see plots/rd_plot_options.m, e.g.
-% plotOptions.formats       = {'png','pdf','fig'};
-% plotOptions.mapHalfWidthM = 0.5;
+plotOptions = struct();                    % see plots/rd_plot_options.m
 
 %% ---------------- run ----------------
 if doCompute

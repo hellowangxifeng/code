@@ -1,16 +1,11 @@
 function R = rd_evaluate(c,C)
-%RD_EVALUATE Channel statistics, scheme selection, rankings and the light result R.
-%   C{iz,iw} from rd_condition. For every condition and every fading row
-%   {ocean, atmosphere} of c.metrics.turbulence:
-%     * ABER, OP, <P_r> of every design from its complex-field gains and of
-%       the direct link from its MC gains (rd_link_metrics, same samples);
-%     * the design used by each scheme at each power (rd_select);
-%     * curves of the five schemes and the required-power ranking (rd_rank).
-%   For the main fading row the same selections are also evaluated with the
-%   MC gains of the RIS designs (validation curves).
+%RD_EVALUATE Evaluate directly synthesized RIS programs, rankings and tables.
+%   C{iz,iw} from rd_condition. At every transmit power P_t, rd_select maps
+%   each scheme using ONLY its pre-parameter optimal width trajectory
+%   q.directPlan.trajectories{t} (no post-field enumeration). Complex-field
+%   and independent MC gains are then evaluated to produce ABER, OP and <P_r>.
 P = c.metrics.powerDBm;
 Pw = 10.^(P/10)/1000;
-np = numel(P);
 T = c.metrics.turbulence;
 nt = size(T,1);
 [~,design] = min(abs(P-c.metrics.designPowerDBm));
@@ -21,12 +16,14 @@ list = cell(nz,nw);
 candidateRows = cell(nz,nw);
 validationRows = cell(nz,nw);
 rankRows = cell(nz,nw);
+
 for iw = 1:nw
     for iz = 1:nz
         q = C{iz,iw};
         E = q.candidates;
         K = numel(E);
         family = string({E.family});
+        widths = [E.width];
         spots = [E.spot];
         feasible = [spots.minorRadiusM]>=c.study.minimumWidthM & ...
             [spots.equivalentRadiusM]>=c.study.minimumWidthM & ...
@@ -35,11 +32,14 @@ for iw = 1:nw
         psi = double(q.psi);
         accepted = psi<=c.study.fovHalfAngleRad;
         curves = cell(1,nt); choices = cell(1,nt); ranks = cell(1,nt);
-        fprintf('[evaluate] U = %g m/s, z = %g m\n',q.wind,q.distanceM);
+
+        % Recompute pre-parameter optimal width trajectories if P or turbulence changed
+        trajs = directTrajectories(c,q,Pw);
+        fprintf('[evaluate] U = %g m/s, z = %g m (%d direct programs)\n',q.wind,q.distanceM,K);
         for t = 1:nt
             [A,O,M] = metrics(c,E,'gainField',psi,Pw,T(t,:));
             d = rd_link_metrics(c,q.direct.gain,psi,Pw,T{t,1},T{t,2});
-            ch = rd_select(A,O,M,family,feasible,c.metrics.policy,design);
+            ch = rd_select(family,widths,feasible,c.metrics.policy,design,trajs{t});
             curves{t} = assemble(A,O,M,d,ch);
             choices{t} = int16(ch);
             ranks{t} = rd_rank(curves{t},P,c);
@@ -49,6 +49,7 @@ for iw = 1:nw
                 main = struct('A',A(:,design),'O',O(:,design),'AM',AM(:,design),'OM',OM(:,design));
             end
         end
+
         ch = choices{1};
         picks = [0,ch(2,design,1),ch(3,design,1),ch(4,design,1),ch(4,design,2),ch(5,design,1)];
         maps = struct('key',keys,'label',labels,'candidate',num2cell(picks), ...
@@ -68,11 +69,14 @@ for iw = 1:nw
             maps(j).meanGainField = mean(double(e.gainField(accepted)));
             maps(j).meanGainMC = mean(double(e.gainMC(accepted)));
         end
+
         r = struct();
         r.distanceM = q.distanceM; r.wind = q.wind; r.Z = q.Z;
         r.targetXY = q.targetXY; r.rxRay = q.rxRay; r.q0 = q.q0; r.pose = q.pose;
+        r.jitter = q.jitter;
+        r.directTrajectory = trajs{1};
         r.fovOutageExact = q.fovOutageExact;
-        r.family = family; r.width = [E.width]; r.feasible = feasible;
+        r.family = family; r.width = widths; r.feasible = feasible;
         r.curves = curves; r.mcCurves = mcCurves; r.choice = choices; r.rank = ranks;
         r.maps = maps;
         r.direct = rmfield(q.direct,{'gain','map'});
@@ -82,15 +86,17 @@ for iw = 1:nw
         gF = arrayfun(@(e) mean(double(e.gainField(accepted))),E);
         gM = arrayfun(@(e) mean(double(e.gainMC(accepted))),E);
         candidateRows{iz,iw} = table(repmat(q.wind,K,1),repmat(q.distanceM,K,1),(1:K).', ...
-            family.',[E.width].',feasible.',[spots.equivalentRadiusM].',[spots.minorRadiusM].', ...
-            [spots.axisRatio].',[spots.r50M].',[spots.r90M].',[E.saturatedPowerFraction].', ...
-            [E.maxCommandDeg].',gF.',gM.',(gM./gF-1).',[E.outsideMapFraction].', ...
+            family.',widths.',[E.tiles].',[E.synthesisMs].',feasible.', ...
+            [spots.equivalentRadiusM].',[spots.minorRadiusM].',[spots.axisRatio].', ...
+            [spots.r50M].',[spots.r90M].',[E.saturatedPowerFraction].',[E.maxCommandDeg].', ...
+            gF.',gM.',(gM./gF-1).',[E.outsideMapFraction].', ...
             ([E.beamletTruncatedPowerW]./[E.pupilPowerW]).', ...
             arrayfun(@(e) e.coherenceRingPowerW(1)/max(e.mapPowerW,realmin),E).', ...
             [E.mapPowerW].',[E.mcMapPowerW].',main.A,main.AM,main.O,main.OM,[E.elapsedSeconds].', ...
-            'VariableNames',{'windMps','distanceM','design','family','targetWidthM','feasible', ...
-            'equivalentRadiusM','minorRadiusM','axisRatio','r50M','r90M','saturatedPowerFraction', ...
-            'maxCommandDeg','meanGainField','meanGainMC','relativeDifferenceMC','outsideMapFraction', ...
+            'VariableNames',{'windMps','distanceM','design','family','targetWidthM', ...
+            'coveredTiles','synthesisMs','feasible','equivalentRadiusM','minorRadiusM', ...
+            'axisRatio','r50M','r90M','saturatedPowerFraction','maxCommandDeg', ...
+            'meanGainField','meanGainMC','relativeDifferenceMC','outsideMapFraction', ...
             'beamletTruncatedFraction','ring1CrossPowerFraction','mapPowerFieldW','mapPowerMCW', ...
             'aberFieldAtDesign','aberMCAtDesign','opFieldAtDesign','opMCAtDesign','elapsedSeconds'});
         ids = picks(2:end).';
@@ -119,6 +125,7 @@ for iw = 1:nw
         rankRows{iz,iw} = vertcat(rows{:});
     end
 end
+
 R = struct();
 R.version = c.version;
 R.created = char(datetime('now','Format','yyyy-MM-dd HH:mm:ss'));
@@ -137,6 +144,50 @@ R.validationTable = vertcat(validationRows{:});
 R.rankTable = vertcat(rankRows{:});
 schemes = string(R.schemeNames).';
 R.rankTable.schemeName = schemes(R.rankTable.scheme);
+end
+
+function trajs = directTrajectories(c,q,Pw)
+T = c.metrics.turbulence;
+nt = size(T,1);
+if isfield(q,'directPlan') && numel(q.directPlan.trajectories)==nt && ...
+        numel(q.directPlan.trajectories{1}.flatABER)==numel(Pw)
+    trajs = q.directPlan.trajectories;
+    return
+end
+% Recompute purely from stored link-budget scalars if post-processing power grid changed
+ref = q.directPlan.trajectories{1};
+trajs = cell(1,nt);
+for t = 1:nt
+    cc = c; cc.study.turbulence = T{t,1}; cc.study.atmosphere = T{t,2};
+    fading = rp_fading_response(cc,c.metrics.order);
+    [glNodes,glWeights] = rp_gauss_legendre(128);
+    sig = ref.sigmaEffM;
+    dMax = 6.5*sig;
+    dNodes = 0.5*(glNodes(:)+1)*dMax;
+    dWeights = 0.5*glWeights(:)*dMax.*(dNodes/sig^2).*exp(-0.5*(dNodes/sig).^2);
+    sZ = max(q.rxRay(3),1e-6);
+    inFov = double(q.psi(:))<=c.study.fovHalfAngleRad;
+    kappaCos = mean(max(0,cos(double(q.psi(inFov)))))/sZ;
+    P = 10.^fading.logPower(:);
+    x = fading.threshold./P; F = fading.cdf(:);
+    [~,idx] = min(abs(F-1e-3));
+    kappaH = max(1e-3,F(idx)/max(x(idx),realmin));
+    kappaB = 2*kappaH/sqrt(2*pi*c.study.snrThreshold);
+    b = struct('eta',ref.eta,'kappaCos',kappaCos,'apertureRadiusM',c.rx.apertureRadius, ...
+        'pF',q.fovOutageExact,'Pth',fading.threshold,'beamletRadiusM',ref.beamletRadiusM, ...
+        'beamletSigmaM',max(1e-4,0.5*ref.beamletRadiusM), ...
+        'widthBounds',[ref.focusWidthM,ref.maxReachableWidthM],'sigmaEffM',sig, ...
+        'dNodes',dNodes,'dWeights',dWeights,'dTailMass',exp(-0.5*6.5^2), ...
+        'fading',fading,'kappaH',kappaH,'kappaB',kappaB);
+    fAber = rd_optimal_width(c,b,'flat_top','aber',Pw);
+    fOp   = rd_optimal_width(c,b,'flat_top','op',Pw);
+    rAber = rd_optimal_width(c,b,'robust','aber',Pw);
+    rOp   = rd_optimal_width(c,b,'robust','op',Pw);
+    trajs{t} = struct('flatABER',single(fAber.widthM),'flatOP',single(fOp.widthM), ...
+        'robustABER',single(rAber.widthM),'robustOP',single(rOp.widthM), ...
+        'focusWidthM',ref.focusWidthM,'maxReachableWidthM',ref.maxReachableWidthM, ...
+        'beamletRadiusM',ref.beamletRadiusM,'eta',ref.eta,'sigmaEffM',sig);
+end
 end
 
 function [A,O,M] = metrics(c,E,field,psi,Pw,row)

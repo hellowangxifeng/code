@@ -36,9 +36,9 @@ unitPower = a.unitDirectPowerW(p.unitIds);
 coherentUnits = find(unitPower>0 & p.outgoing.valid);
 [~,order] = sort(unitPower(coherentUnits));
 weak = coherentUnits(order(cumsum(unitPower(coherentUnits(order)))<= ...
-    c.wave.maximumOmittedPowerFraction*a.activeDirectPowerW));
+    c.wave.maximumOmittedPowerFraction*sum(unitPower)));
 coherentUnits = setdiff(coherentUnits,weak,'stable');
-omittedPower = sum(unitPower(weak));
+omittedPower = max(0,a.activeDirectPowerW-sum(unitPower(coherentUnits)));
 K = numel(coherentUnits);
 support = cell(1,K); values = cell(1,K); slopeX = cell(1,K); slopeY = cell(1,K);
 pupilPower = zeros(n,1); windowPower = zeros(n,1); gridSamples = zeros(n,1);

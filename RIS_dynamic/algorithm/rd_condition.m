@@ -1,29 +1,33 @@
 function q = rd_condition(c,s,z)
-%RD_CONDITION All five links at one RX height z on one frozen sea (scene s).
-%   The receiver plane is Z = Zc + z (Zc: calm LC-screen centre). The RX
-%   centre is where the board-local exit direction s.q0 (rd_rx_direction)
-%   from the LC centre meets that plane, i.e. inside the cone the RIS can
-%   reach. ONE physical receiver - centre, boresight towards the board top
-%   centre, and the same Sobol jitter / angle-error samples - is used by
-%     1  Direct (no RIS)  HG MC through the frozen rough surface (rd_direct_mc)
-%     2  Steering-only    global LC ramp aimed at the RX
-%     3+ Flat top / Robust designs over c.design.widthsM, aimed at the RX
-%   Links 2-3+ are computed with the complex field and checked with MC
-%   (rd_candidate). Scheme selection (Flat top, Robust ABER/OP, Max mean
-%   power) is post-processing (rd_evaluate), so it can change freely.
+%RD_CONDITION Direct optimal RIS synthesis + rough-sea comparison at height z.
+%   1. Common physical RX on Z = Zc + z inside the 99.9%-covered reachable cone.
+%   2. Effective jitter Sigma_eff(z) from pose-prediction residuals + window drift.
+%   3. Direct optimal widths w*(P_t) solved analytically + 1D/2D lookup refinement
+%      from SNR/link-budget pre-parameters (no fixed 19-width grid enumeration),
+%      deduplicated within c.design.mergeToleranceM for complex-field evaluation.
 Z = s.Zc+z;
-g = s.g;
-g.rxPlaneZ = Z;
+gTrue = s.g;
+gTrue.rxPlaneZ = Z;
+gDesign = s.gDesign;
+gDesign.rxPlaneZ = Z;
 placement = s.placement;
 placement.rxPlaneZ = Z;
+
 [target,ok] = rp_carrier_landing(c,placement,[0 0],s.q0);
 assert(ok,'rd:Receiver','The receiver direction misses the plane z = %g m.',z);
-g.rxDesired = [target(:);Z];
+gTrue.rxDesired = [target(:);Z];
+gDesign.rxDesired = [target(:);Z];
+
 samples = rp_link_samples(c);
-origin = [g.pRis(1:2).',g.pRis(3)+c.ris.thickness];   % = rp_aperture_channel boresight origin
+origin = [gTrue.pRis(1:2).',gTrue.pRis(3)+c.ris.thickness];
 rx = rd_receiver(c,origin,target,Z,samples);
-fprintf('[condition] U = %g m/s, z = %g m: RX at (%.3f, %.3f, %.3f) m, %.1f deg off vertical\n', ...
-    s.wind,z,target(1),target(2),Z,acosd(rx.ray(3)));
+
+jit = rd_effective_jitter(c,gDesign,s.designBase,target,s.latency, ...
+    s.predStats.poseCov,s.predStats.rateCov);
+fprintf(['[condition] U = %g m/s, z = %g m: RX (%.2f, %.2f, %.2f) m, ' ...
+    'sigma_eff = %.2f cm (base %.1f + pred %.2f + drift %.2f cm)\n'], ...
+    s.wind,z,target(1),target(2),Z,100*jit.sigmaIsoM, ...
+    100*jit.sigmaBaseM,100*jit.sigmaPredM,100*jit.sigmaDriftM);
 
 land = rd_to_plane(s.air,Z);
 edges = @(x0) x0+linspace(-c.maps.halfWidthM,c.maps.halfWidthM,c.maps.bins+1);
@@ -33,20 +37,17 @@ direct = struct('gain',single(rd_capture(c,rd_compress(land,c.compress),rx)), ..
     'planeBallisticPowerW',sum(land.power(land.ballistic)),'ledger',s.directLedger);
 fprintf('    direct   mean gain %.4g (plane power %.4g W)\n',mean(direct.gain),direct.planePowerW);
 
-specs = struct('family','steering','width',0);
-for family = c.design.families
-    for width = c.design.widthsM
-        specs(end+1) = struct('family',family{1},'width',width); %#ok<AGROW>
-    end
-end
+[specs,directPlan] = buildDirectSpecs(c,gDesign,s.designBase,target,rx,jit);
+fprintf('    direct optimal synthesis -> %d unique RIS programs (vs 19 in legacy grid)\n',numel(specs));
+
 fieldHash = rd_code_hash('field');
-physical = rmfield(rd_physical(c),'direct');   % designs never depend on the no-RIS MC
+physical = rmfield(rd_physical(c),'direct');
 folder = fullfile(c.cache.folder,'designs');
 E = cell(1,numel(specs));
-job = @(j) rd_cached(fullfile(folder,sprintf('design_U%g_z%g_%s_w%03d.mat',s.wind,z, ...
-    specs(j).family,round(1000*specs(j).width))), ...
+job = @(j) rd_cached(fullfile(folder,sprintf('design_U%g_z%g_%s_w%04d_k%03d.mat',s.wind,z, ...
+    specs(j).family,round(10000*specs(j).width),round(100*specs(j).exponent))), ...
     struct('physical',physical,'wind',s.wind,'z',z,'spec',specs(j),'code',fieldHash), ...
-    @() rd_candidate(c,s,g,target,specs(j),samples,rx),c.run.resume);
+    @() rd_candidate(c,s,gTrue,gDesign,target,specs(j),samples,rx,jit),c.run.resume);
 if c.run.parallel && ~isempty(ver('parallel'))
     parfor j = 1:numel(specs)
         E{j} = job(j); %#ok<PFBNS>
@@ -56,7 +57,77 @@ else
         E{j} = job(j);
     end
 end
+
 q = struct('distanceM',z,'wind',s.wind,'Z',Z,'targetXY',target,'rxOrigin',origin, ...
     'rxRay',rx.ray,'psi',single(rx.psi),'fovOutageExact',rx.fovOutageExact, ...
-    'pose',s.pose,'q0',s.q0,'direct',direct,'candidates',[E{:}]);
+    'pose',s.pose,'q0',s.q0,'jitter',jit,'directPlan',directPlan, ...
+    'direct',direct,'candidates',[E{:}]);
+end
+
+function [specs,plan] = buildDirectSpecs(c,gDesign,base,target,rx,jit)
+% Compute optimal widths directly from pre-parameters across operating SNR anchors
+% and turbulence channels, then merge close widths within c.design.mergeToleranceM.
+anchorPw = 10.^(c.design.anchorPowersDBm(:)/10)/1000;
+T = c.metrics.turbulence;
+nt = size(T,1);
+
+specs = struct('family','steering','width',0,'exponent',c.study.robustExponent, ...
+    'shapeMatrix',eye(2));
+
+budgets = cell(nt,1);
+for t = 1:nt
+    budgets{t} = rd_link_budget(c,gDesign,base,target,rx,jit.covEff,T{t,1},T{t,2});
+end
+shapeMat = budgets{1}.jitterShape;
+
+for famCell = c.design.families
+    fam = famCell{1};
+    rawWidths = budgets{1}.widthBounds(1);     % always include focusing limit for Max mean power
+    rawExponents = c.study.robustExponent;
+    for t = 1:nt
+        solA = rd_optimal_width(c,budgets{t},fam,'aber',anchorPw);
+        solO = rd_optimal_width(c,budgets{t},fam,'op',anchorPw);
+        rawWidths = [rawWidths;solA.widthM(:);solO.widthM(:)]; %#ok<AGROW>
+        rawExponents = [rawExponents;solA.exponent(:);solO.exponent(:)]; %#ok<AGROW>
+    end
+    [mergedW,mergedK] = mergeWidths(rawWidths,rawExponents,c.design.mergeToleranceM);
+    for m = 1:numel(mergedW)
+        specs(end+1) = struct('family',fam,'width',mergedW(m), ...
+            'exponent',mergedK(m),'shapeMatrix',shapeMat); %#ok<AGROW>
+    end
+end
+
+% Precompute continuous direct width trajectories w*(P_t) on the full power grid
+PwGrid = 10.^(c.metrics.powerDBm(:)/10)/1000;
+trajectories = cell(1,nt);
+for t = 1:nt
+    b = budgets{t};
+    fAber = rd_optimal_width(c,b,'flat_top','aber',PwGrid);
+    fOp   = rd_optimal_width(c,b,'flat_top','op',PwGrid);
+    rAber = rd_optimal_width(c,b,'robust','aber',PwGrid);
+    rOp   = rd_optimal_width(c,b,'robust','op',PwGrid);
+    trajectories{t} = struct('flatABER',single(fAber.widthM), ...
+        'flatOP',single(fOp.widthM),'robustABER',single(rAber.widthM), ...
+        'robustOP',single(rOp.widthM),'focusWidthM',b.widthBounds(1), ...
+        'maxReachableWidthM',b.widthBounds(2),'beamletRadiusM',b.beamletRadiusM, ...
+        'eta',b.eta,'sigmaEffM',b.sigmaEffM);
+end
+plan = struct('anchorPowersDBm',c.design.anchorPowersDBm, ...
+    'mergeToleranceM',c.design.mergeToleranceM,'trajectories',{trajectories});
+end
+
+function [wOut,kOut] = mergeWidths(wIn,kIn,tol)
+[wSorted,ord] = sort(wIn(:));
+kSorted = kIn(ord);
+wOut = wSorted(1);
+kOut = kSorted(1);
+for i = 2:numel(wSorted)
+    if wSorted(i)-wOut(end)>tol
+        wOut(end+1,1) = wSorted(i); %#ok<AGROW>
+        kOut(end+1,1) = kSorted(i); %#ok<AGROW>
+    else
+        wOut(end) = 0.5*(wOut(end)+wSorted(i));
+        kOut(end) = 0.5*(kOut(end)+kSorted(i));
+    end
+end
 end

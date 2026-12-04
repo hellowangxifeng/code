@@ -1,60 +1,80 @@
-# RIS_dynamic：冻结粗糙海面下的浮动 RIS 与无 RIS 直达链路对比（v4）
+# RIS_dynamic：动态粗糙海面下的浮动 RIS 直接最优调相、延迟预测与直达链路对比（v5）
 
-算法、公式、每张图的仿真条件见 **[算法与图件说明.md](算法与图件说明.md)**，本文件只说明怎么运行、文件放在哪里。
+算法公式、模块分工、输出表格与每张图的仿真条件见 **[算法与图件说明.md](算法与图件说明.md)**；四项核心机制的实现与 MATLAB 实测验证见 **[最优调相与延迟预测方案.md](最优调相与延迟预测方案.md)**。本文件说明运行方式与目录结构。
+
+## 核心特性（v5）
+
+1. **99.9% 入射光斑覆盖单元动态截取**（`rd_active_tiles`）：从 40×40 = 1600 个物理单元中动态筛选覆盖 99.9% 入射弹道功率的最小单元集合（约 225–247 个单元），外围暗单元置零梯度，省去约 85% 的分层射线反解与复光场子光束传播开销。
+2. **由链路预算前置参数直接求解最优调相**（`rd_link_budget` → `rd_optimal_width` → `rd_design_direct`）：根据信噪比裕量、湍流衰落查找表、子光束展宽与等效抖动直接算出连续最优光斑宽度 $w^\ast(P_t)$ 并闭式生成量化 LC 相位，取代原有的 19 候选网格枚举；在线查表更新单次耗时约 4.5–6.0 ms。
+3. **调相延迟链与因果六自由度位姿预测**（`rd_latency`、`rd_predict`、`rd_effective_jitter`、`rd_apply_program`）：计入姿态采集（5–10 ms）、相位计算（1–5 ms）、驱动通信（1–5 ms）与液晶响应（10–60 ms）全链路时延，拆分预测设计位姿 `gDesign` 与真实到达位姿 `gTrue`，并将预测残差与窗口漂移折算为接收平面等效抖动 $\Sigma_{\mathrm{eff}}$。
 
 ## 运行
 
-在 MATLAB（R2022a 及以上，需要 Statistics and Machine Learning Toolbox 和 Signal Processing Toolbox）中打开 `main_ris_dynamic.m`，按 F5 运行。
+在 MATLAB（R2022a 及以上，需 Statistics and Machine Learning Toolbox 与 Signal Processing Toolbox）中打开 `main_ris_dynamic.m`，按 F5 运行。
 
-| 开关 | 作用 |
+| 开关 / 配置 | 作用 |
 |---|---|
-| `profile = 'smoke'` | 两个高度、一种风速、很少的光子，几分钟内跑通整条流程，结果写到 `results/smoke` |
-| `profile = 'production'` | 论文用设置 |
-| `doCompute = false` | 不重新计算，只用已保存的 `results/ris_dynamic.mat` 重画图 |
-| `c.run.parallel = true` | 对同一条件下的多个设计开 `parfor`（需要 Parallel Computing Toolbox） |
+| `profile = 'smoke'` | 快速端到端验证（1 种风速 × 2 个高度），结果写入 `results/smoke` |
+| `profile = 'production'` | 论文完整配置（3 种风速 × 4 个高度），结果写入 `results` |
+| `doCompute = false` | 不重新计算，只读取已保存的 `ris_dynamic.mat` 重绘全部图件 |
+| `c.array.spotCoverage = 0.999` | 入射光斑弹道能量截取比例（默认 99.9%） |
+| `c.delay.profile = 'nominal'` | 延迟档位：`'ideal'` (0 ms) / `'min'` (15.2 ms) / `'nominal'` (42.0 ms) / `'max'` (68.9 ms) |
+| `c.delay.predictor = 'auto'` | 位姿预测器：`'ideal'` / `'hold'` / `'cv'` / `'ca'` / `'ar'` / `'harmonic'` / `'auto'` |
+| `c.rx.coneAnchor = 'edge'` | 公共 RX 锚点：`'edge'`（靠法向边缘 + 余量）或 `'center'`（全海况鲁棒中心） |
+| `c.run.parallel = true` | 自动检测 Parallel Computing Toolbox 并对候选程序启用 `parfor` |
 
-- **断点续算**：每个“风速 × 高度”条件、每个 RIS 设计都有独立 checkpoint（`results/cache`），按输入参数和相关源码的 SHA-256 判断是否复用。中断后再按 F5 会从断点继续。
-- **改动后哪些会重算**：只改湍流、功率范围、选方案规则或画图参数，不会重算光学部分。
+- **断点续算**：运动轨迹、每个“风速 × 高度”条件及每个 RIS 程序均按输入参数与源码 SHA-256 生成独立 checkpoint（`results/cache`），中断后重跑自动续算；只修改湍流、功率网格或绘图选项不会触发光学重算。
 
 ## 目录
 
-```
+```text
 RIS_dynamic/
-├─ main_ris_dynamic.m        一键入口（参数 → 计算 → 画图）
-├─ algorithm/                计算（不画图）
+├─ main_ris_dynamic.m              一键入口（参数 → 计算 → 画图）
+├─ README.md                       运行与目录说明
+├─ 算法与图件说明.md                 v5 完整算法公式、模块说明与 Fig1–Fig10 图件说明
+├─ 最优调相与延迟预测方案.md         直接最优调相、适用范围、延迟预测与正/逆对比实测报告
+├─ algorithm/                      核心算法（不画图）
 │   rd_config / rd_check / rd_run / rd_setup
-│   rd_scene                 冻结时刻：RIS 位姿、发射机重新指向、粗糙海面、MC 输入
-│   rd_motion                sea_wave/RIS_float 六自由度运动（缓存）
-│   rd_rx_direction          RIS 可达锥内的公共接收方向
-│   rd_condition             单个“风速 × 高度”条件：公共 RX、直达 MC、全部 RIS 设计
-│   rd_candidate             单个 RIS 设计：复光场 + MC 校验
-│   rd_phase                 Steering-only / Flat top / Robust 相位（瞄准公共 RX）
-│   rd_wave, rd_pixel_intensity   弹道复光场（RIS_phase rp_wave）+ 散射光
-│   rd_trace, rd_ris_packets      RIS 链路全 MC（几何光学）
-│   rd_direct_mc, rd_surface, rd_crossing, rd_to_plane   无 RIS 直达 MC
-│   rd_receiver, rd_capture, rd_compress, rd_map          接收孔径与光强图
-│   rd_link_metrics, rd_select, rd_rank, rd_evaluate, rd_tables   统计、选方案、排名、导出
-│   rd_cached, rd_cache_valid, rd_code_hash, rd_physical, rd_transport
-├─ plots/                    画图（只读 ris_dynamic.mat）
-│   plot_ris_dynamic, rd_plot_options, rd_fig_*.m
-├─ tests/RdPhysicsTest.m     快速物理/记账单元测试
-└─ results/                  运行后生成：ris_dynamic.mat、*.csv、figures/、cache/
+│   rd_active_tiles                99.9% 入射光斑覆盖单元截取与入射波前预计算
+│   rd_latency / rd_predict        调相时延预算与 SE(3) 切空间因果位姿预测
+│   rd_effective_jitter            位姿误差雅可比与接收平面等效抖动 Sigma_eff
+│   rd_link_budget / rd_spot_model 链路预算前置参数汇总与圆孔径卷积光斑模型
+│   rd_optimal_width               闭式初值 + PCHIP/Brent 最优光斑宽度直接求解
+│   rd_design_direct               端到端直接最优调相生成（含可选一步割线校核）
+│   rd_phase / rd_apply_program    向量化分层 Fermat 反解量化与预测→真实位姿加载
+│   rd_rx_direction                99.9% 覆盖单元的可达方向锥与公共 RX 出射方向
+│   rd_service_region              动态海况下固定世界坐标 RX 的适用范围分析
+│   rd_compare_routes              路线 A/B 耗时精度基准与延迟预测消融统计
+│   rd_scene / rd_condition / rd_candidate   冻结场景、直接合成方案与复光场/MC 校验
+│   rd_wave / rd_pixel_intensity   弹道复光场（Fresnel/CZT）+ 邻圈像素相干 + 散射晕
+│   rd_ris_packets                 RIS 链路独立全 MC 光子包生成
+│   rd_direct_mc / rd_surface / rd_crossing / rd_to_plane   无 RIS 粗糙海面直达 MC
+│   rd_receiver / rd_capture / rd_compress / rd_map         有限倾斜孔径捕获与光强图
+│   rd_link_metrics / rd_select / rd_rank / rd_evaluate / rd_tables   通信指标与导出
+│   rd_cached / rd_cache_valid / rd_code_hash / rd_physical / rd_transport
+├─ plots/                          画图模块（只读 ris_dynamic.mat）
+│   plot_ris_dynamic / rd_plot_options / rd_fig_*.m（Fig1–Fig10）
+├─ tests/RdPhysicsTest.m           16 项物理记账与 v5 算法单元测试
+└─ results/                        运行输出：ris_dynamic.mat、7 张 CSV 表、figures/、cache/
 ```
 
-`RIS_phase`、`W_RIS`、`sea_wave`、`yimiao/fig3-7` 只被调用，从不写入。缓存和结果都放在 `RIS_dynamic/results`。
+`RIS_phase`、`W_RIS`、`sea_wave`、`yimiao/fig3-7` 只被调用，从不写入；所有缓存与结果均保存在 `RIS_dynamic/results` 下。
 
-## 输出
+## 输出文件
 
 | 文件 | 内容 |
 |---|---|
-| `results/ris_dynamic.mat` | 变量 `R`：每个条件的位姿、公共 RX、五条链路的曲线（四组湍流）、MC 校验曲线、选中的设计、排名、光强图 |
-| `results/designs.csv` | 每个条件下每个 RIS 设计的光斑统计、LC 程序、复光场和 MC 的平均增益、数值诊断 |
-| `results/validation.csv` | 设计功率下各方案选中的设计：复光场与 MC 的对比 |
-| `results/ranking.csv` | 达到 ABER/OP 目标所需的发射功率、最优方案、领先幅度 |
-| `results/curves.csv` | 主湍流下五条链路的 ABER、OP、平均接收功率，以及每个功率点用到的设计编号 |
-| `results/figures/fig1…fig7` | 见说明文档第 4 节 |
+| `results/ris_dynamic.mat` | 轻量结果结构体 `R`：位姿、等效抖动、五条链路曲线、直接宽度轨迹、RX 适用范围、路线与延迟对比、光强图 |
+| `results/designs.csv` | 各条件下直接合成 RIS 程序的光斑统计、覆盖单元数、单次合成耗时、复光场与 MC 增益对比 |
+| `results/validation.csv` | 设计功率（30 dBm）下选中方案的复光场与独立 MC 对比 |
+| `results/ranking.csv` | 达到 ABER/OP $=10^{-3}$ 所需的发射功率、最优方案与领先幅度 |
+| `results/curves.csv` | 主湍流下五条链路的 ABER、OP、平均接收功率及对应程序编号 |
+| `results/service_region.csv` | 各风速与高度下的 99%/95% 可用立体角、等效半角、水平面积及推荐 RX 坐标 |
+| `results/delay_summary.csv` | `min`/`nominal`/`max` 延迟档位下 6 种预测器的位姿误差、等效抖动与功率代价 |
+| `results/route_comparison.csv` | 路线 A（99.9% 单元 vs 1600 单元）与路线 B 的耗时加速比及 $P_{\mathrm{req}}$ 精度对比 |
+| `results/figures/fig1…fig10` | 10 幅 PNG 与可编辑 FIG 图件（见 `算法与图件说明.md` 第 4 节） |
 
-## 测试
+## 单元测试
 
 ```matlab
 cd RIS_dynamic

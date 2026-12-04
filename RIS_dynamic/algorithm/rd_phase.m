@@ -1,80 +1,92 @@
-function p = rd_phase(c,g,a,base,family,width,target)
-%RD_PHASE Realizable LC program of one RIS design, aimed at the common RX.
-%   p = rd_phase(c,g,a,base,family,width,target), base = rp_phase(c,g,a).
-%   Every tile m gets an affine phase (RIS_phase eq. 30 with H_m = 0)
-%       phi_m(xi) = phi_0m + k0 b_m . (xi - r_m),
-%   with b_m clamped and quantized per axis by rp_command (+-15.414 deg,
-%   0.021 deg steps). The families differ only in WHERE each tile is sent:
+function p = rd_phase(c,g,base,family,width,target,options)
+%RD_PHASE Vectorized closed-form LC phase synthesis on the 99.9% spot-covered tiles.
+%   p = rd_phase(c,g,base,family,width,target)
+%   p = rd_phase(c,g,base,family,width,target,options)
 %
-%   'steering'  one global ramp b (rp_fixed_receiver_phase): the
-%               power-weighted tile centroid is steered onto target, the
-%               incident divergence is kept, phi_0m = k0 b.r_m (continuous).
-%   'flat_top'  finite-width transport (rp_finite_phase): tile m is sent
-%   'robust'    to target + eta_m, eta_m the inverse-CDF radius of its
-%               whitened energy quantile u_m (flat: w sqrt(u); robust:
-%               radial Weibull, p = c.study.robustExponent) at its own
-%               azimuth. Small w converges all tiles onto the RX (focusing);
-%               large w spreads them (jitter tolerance).
-%               phi_0m = -Phi_in(r_m) - k0 L_m: equal optical path to EACH
-%               tile's own landing point (RIS_phase eq. 50).
-%
-%   The only difference from RIS_phase is that the spot centre is the given
-%   common receiver instead of each design's own reachable carrier.
+%   base comes from RD_ACTIVE_TILES (only the K tiles covering 99.9% of the
+%   incident spot). Every covered tile m receives the affine phase
+%       phi_m(xi) = phi_0m + k0 b_m . (xi - r_m),   H_m = 0,
+%   with b_m clamped and quantized to +-15.414 deg in 0.021 deg steps
+%   (rp_command). Optional fields in options:
+%     exponent     Weibull shape k of the 'robust' family (default c.study.robustExponent)
+%     shapeMatrix  2x2 anisotropy matrix S with trace(S*S')/2 = 1 aligning the
+%                  spot with an elliptical effective jitter Sigma_eff^(1/2)/sigma
+%     centerShift  1x2 bias compensation added to target (default [0 0])
+if nargin<7 || isempty(options), options = struct(); end
+exponent = c.study.robustExponent;
+if isfield(options,'exponent') && ~isempty(options.exponent)
+    exponent = options.exponent;
+end
+shapeMatrix = eye(2);
+if isfield(options,'shapeMatrix') && ~isempty(options.shapeMatrix)
+    shapeMatrix = options.shapeMatrix;
+end
+centerShift = [0 0];
+if isfield(options,'centerShift') && ~isempty(options.centerShift)
+    centerShift = reshape(options.centerShift,1,2);
+end
+
 k0 = 2*pi/c.source.wavelength;
-p = base;
-n = numel(p.unitIds);
-ref = p.referenceXY;
-weights = a.unitDirectPowerW(p.unitIds);
-weights = weights/max(sum(weights),realmin);
-target = reshape(target,1,2);
+n = numel(base.unitIds);
+ref = base.referenceXY;
+weights = base.weights;
+aim = reshape(target,1,2)+centerShift;
+
 switch family
     case 'steering'
         centroid = sum(ref.*weights,1);
-        incoming = rp_incident_field(c,g,centroid);
-        outgoing = rp_paraxial(c,g,centroid,target);
-        [b,command,saturated] = rp_command(c,outgoing.q-incoming.q);
-        p.gradientOverK0 = repmat(b,n,1);
-        p.commandDeg = repmat(command,n,1);
+        incPath = rp_layer_path(centroid-g.sourceLocal(1:2).',[-g.sourceLocal(3),g.hIn], ...
+            [c.optics.nWater,c.optics.nGlass],c.numerics.bisectionIterations);
+        outgoing = rp_paraxial(c,g,centroid,aim);
+        [b,command,saturated] = rp_command(c,outgoing.q-incPath.q);
+        gradient = repmat(b,n,1);
+        commandDeg = repmat(command,n,1);
         saturated = repmat(saturated,n,1);
-        p.phaseAtReferenceRad = mod(k0*(ref*b.'),2*pi);
-        requested = repmat(target,n,1);
+        phase0 = mod(k0*(ref*b.'),2*pi);
+        requested = repmat(aim,n,1);
     case {'flat_top','robust'}
-        requested = target+transportOffsets(c,ref,weights,family,width);
+        offsets = transportOffsets(ref,weights,family,width,exponent)*shapeMatrix.';
+        requested = aim+offsets;
         wanted = rp_paraxial(c,g,ref,requested);
-        [b,command,saturated] = rp_command(c,wanted.q-p.qInAtReference);
-        p.gradientOverK0 = b;
-        p.commandDeg = command;
+        [gradient,commandDeg,saturated] = rp_command(c,wanted.q-base.qInAtReference);
     otherwise
         error('rd:Family','Unknown RIS design family "%s".',family);
 end
-p.phaseCurvature(:) = 0;
-q = p.qInAtReference+p.gradientOverK0;
-valid = sum(q.^2,2)<c.optics.nAir^2;
-actual = requested;
-for m = find(valid).'
-    [actual(m,:),valid(m)] = rp_carrier_landing(c,g,ref(m,:),q(m,:));
-end
+
+q = base.qInAtReference+gradient;
+[actual,valid] = carrierLandingBatch(c,g,ref,q);
 actual(~valid,:) = requested(~valid,:);
-p.targetsXY = actual;
-p.outgoing = rp_paraxial(c,g,ref,actual);
-p.outgoing.valid = p.outgoing.valid & valid;
+out = rp_paraxial(c,g,ref,actual);
+out.valid = out.valid & valid;
 if ~strcmp(family,'steering')
-    input = rp_incident_field(c,g,ref);
-    p.phaseAtReferenceRad = mod(-input.phaseRad-k0*p.outgoing.opl,2*pi);
-end
-p.phaseModel = 'linear';
-p.family = family;
-p.targetWidthM = width;
-p.targetCenterXY = target;
-p.requestedTargetsXY = requested;
-p.saturated = saturated;
-p.saturatedPowerFraction = sum(weights(saturated));
-p.referenceDirectionWorld = [q,sqrt(max(0,c.optics.nAir^2-sum(q.^2,2)))]/c.optics.nAir*g.RRis.';
-p.objective = sprintf('%s design aimed at the common receiver',family);
+    if isfield(base,'incidentPhaseRad') && numel(base.incidentPhaseRad)==n
+        incPhase = base.incidentPhaseRad;
+    else
+        input = rp_incident_field(c,g,ref);
+        incPhase = input.phaseRad;
+    end
+    phase0 = mod(-incPhase-k0*out.opl,2*pi);
 end
 
-function offset = transportOffsets(c,ref,weights,family,width)
-% RIS_phase rp_finite_phase: whitened energy quantiles -> target radii.
+airKz = sqrt(max(0,c.optics.nAir^2-sum(q.^2,2)));
+p = struct('unitIds',base.unitIds,'referenceXY',ref,'unitCenters',base.unitCenters, ...
+    'qInAtReference',base.qInAtReference,'incomingH',base.incomingH, ...
+    'gradientOverK0',gradient,'commandDeg',commandDeg, ...
+    'phaseCurvature',zeros(2,2,n),'phaseAtReferenceRad',phase0, ...
+    'targetsXY',actual,'requestedTargetsXY',requested,'outgoing',out, ...
+    'phaseModel','linear','family',family,'targetWidthM',width, ...
+    'robustExponent',exponent,'shapeMatrix',shapeMatrix, ...
+    'targetCenterXY',aim,'saturated',saturated, ...
+    'saturatedPowerFraction',sum(weights(saturated)), ...
+    'coverageFraction',base.coverageFraction,'weights',weights, ...
+    'unitDirectPowerW',base.unitDirectPowerW, ...
+    'totalDirectPowerW',base.totalDirectPowerW, ...
+    'evalPoseR',g.RRis,'evalPoseP',g.pRis, ...
+    'referenceDirectionWorld',[q,airKz]/c.optics.nAir*g.RRis.', ...
+    'objective',sprintf('%s design aimed at the common receiver',family));
+end
+
+function offset = transportOffsets(ref,weights,family,width,exponent)
 meanXY = sum(ref.*weights,1);
 D = ref-meanXY;
 covariance = (D.*weights).'*D;
@@ -91,8 +103,27 @@ azimuth = atan2(white(:,2),white(:,1));
 if strcmp(family,'flat_top')
     radial = width*sqrt(u);
 else
-    e = c.study.robustExponent;
-    radial = width*(-log1p(-u)).^(1/e)/sqrt(2*gamma(1+2/e));
+    radial = width*(-log1p(-u)).^(1/exponent)/sqrt(2*gamma(1+2/exponent));
 end
 offset = radial.*[cos(azimuth),sin(azimuth)];
+end
+
+function [xy,valid] = carrierLandingBatch(c,g,reference,q)
+% Vectorized exact glass->air ray landing for N reference points simultaneously.
+air2 = c.optics.nAir^2-sum(q.^2,2);
+glass2 = c.optics.nGlass^2-sum(q.^2,2);
+valid = air2>0 & glass2>0;
+xy = nan(size(q));
+if ~any(valid), return; end
+ids = find(valid);
+qs = q(ids,:);
+glass = sqrt(glass2(ids));
+top = [reference(ids,:)+g.hOut*qs./glass,repmat(g.zTop,numel(ids),1)];
+world = top*g.RRis.'+g.pRis.';
+direction = [qs,sqrt(air2(ids))]/c.optics.nAir*g.RRis.';
+distance = (g.rxPlaneZ-world(:,3))./max(direction(:,3),realmin);
+forward = direction(:,3)>c.numerics.forwardCosTolerance & distance>0;
+landing = world+distance.*direction;
+xy(ids(forward),:) = landing(forward,1:2);
+valid(ids(~forward)) = false;
 end
