@@ -1,12 +1,12 @@
 function R = rd_run(c)
-%RD_RUN Dynamic-sea RIS study: direct optimal synthesis, service region, delay & benchmarks.
+%RD_RUN Dynamic-sea RIS study: direct optimal synthesis, service region & RIS_delay analysis.
 %   R = rd_run(c) computes:
 %     1. Condition checkpoints (rd_scene + rd_condition): 99.9%-covered tiles,
-%        causal latency pose prediction, direct optimal RIS programs, complex
-%        field + independent MC check, and rough-sea no-RIS MC.
+%        causal pose prediction via RIS_delay, direct optimal RIS programs,
+%        complex field + independent MC check, and rough-sea no-RIS MC.
 %     2. Channel evaluation & required-power ranking (rd_evaluate).
-%     3. Global RX applicability / service region across sea states (rd_service_region).
-%     4. Route A vs Route B runtime/precision & delay predictor benchmark (rd_compare_routes).
+%     3. Per-height RX applicability / service region across sea states (rd_service_region).
+%     4. Strictly causal latency & pose-predictor summary via RIS_delay (rd_delay).
 if nargin==0, c = rd_config(); end
 rd_check(c);
 if ~isfolder(c.output), mkdir(c.output); end
@@ -32,12 +32,10 @@ for iw = 1:numel(U)
 end
 
 R = rd_evaluate(c,C);
-fprintf('[run] computing RX service region (99.9%% covered tiles)...\n');
+fprintf('[run] computing per-height RX service region (99.9%% covered tiles)...\n');
 R.serviceRegion = rd_service_region(c);
-if exist('rd_compare_routes','file')==2
-    fprintf('[run] benchmarking Route A vs Route B and latency predictors...\n');
-    R.comparison = rd_compare_routes(c,R);
-end
+fprintf('[run] evaluating causal latency & pose predictors via RIS_delay...\n');
+R.delayTable = rd_delay('summary',c);
 
 save(fullfile(c.output,'ris_dynamic.mat'),'R','-v7.3');
 rd_tables(R,c.output);

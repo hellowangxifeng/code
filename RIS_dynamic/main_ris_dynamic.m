@@ -1,5 +1,5 @@
 %% RIS_dynamic one-click entry (v5): direct optimal synthesis, 99.9% spot-covered tiles,
-%  causal pose-latency prediction, global RX service region & Route A/B benchmark.
+%  causal RIS_delay pose prediction & per-height RX service-region analysis.
 %  Press F5. Compute and plotting are decoupled: rd_run writes results/ris_dynamic.mat
 %  plus CSV tables; plot_ris_dynamic only reads that file.
 clear; clc;

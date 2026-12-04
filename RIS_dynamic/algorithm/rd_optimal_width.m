@@ -166,15 +166,28 @@ end
 end
 
 function [aber,op,meanP] = evalRisk(G,Pt,budget)
+% Match RIS_phase/rp_link_metrics exactly: clamp log10(P_r) to the fading table
+% domain [-13, 3] and interpolate with PCHIP (P_r == 0 -> BER = 0.5, OP = 1).
 fading = budget.fading;
-Pr = max(Pt*G,1e-30);
-logPr = log10(Pr);
-berSample = interp1(fading.logPower,fading.ber,logPr,'linear','extrap');
-berSample = max(0,min(0.5,berSample));
+Pr = Pt*G;
 if fading.deterministic
+    R = budget.responsivityAW;
+    noise = budget.noiseStdA;
+    berSample = 0.5*erfc(R*Pr/(2*sqrt(2)*noise));
     cdfSample = double(Pr<fading.threshold);
 else
-    cdfSample = interp1(fading.logPower,fading.cdf,logPr,'linear','extrap');
+    logPr = log10(max(Pr,realmin));
+    logClamped = max(fading.logPower(1),min(fading.logPower(end),logPr));
+    if isfield(fading,'berPP')
+        berSample = ppval(fading.berPP,logClamped);
+        cdfSample = ppval(fading.cdfPP,logClamped);
+    else
+        berSample = interp1(fading.logPower,fading.ber,logClamped,'pchip');
+        cdfSample = interp1(fading.logPower,fading.cdf,logClamped,'pchip');
+    end
+    berSample(Pr<=0) = 0.5;
+    cdfSample(Pr<=0) = 1.0;
+    berSample = max(0,min(0.5,berSample));
     cdfSample = max(0,min(1,cdfSample));
 end
 inBer = sum(budget.dWeights.*berSample)+0.5*budget.dTailMass;

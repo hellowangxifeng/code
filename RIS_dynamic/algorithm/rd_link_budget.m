@@ -94,6 +94,10 @@ cc = c;
 cc.study.turbulence = ocean;
 cc.study.atmosphere = atmosphere;
 fading = rp_fading_response(cc,c.metrics.order);
+if ~fading.deterministic && ~isfield(fading,'berPP')
+    fading.berPP = pchip(fading.logPower,fading.ber);
+    fading.cdfPP = pchip(fading.logPower,fading.cdf);
+end
 Pth = fading.threshold;
 [kappaH,nuH,kappaB] = fitFadingTail(c,fading);
 

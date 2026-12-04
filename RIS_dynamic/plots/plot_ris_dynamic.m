@@ -4,7 +4,7 @@ function files = plot_ris_dynamic(matFile,options)
 %   Fig2  ABER / OP, main condition        Fig7  required P_t vs height
 %   Fig3  ocean EGG x atmospheric GG       Fig8  RX service region (99.9% tiles)
 %   Fig4  ABER, height x wind grid         Fig9  latency & pose prediction impact
-%   Fig5  OP, height x wind grid           Fig10 Route A vs Route B & direct w*(P_t)
+%   Fig5  OP, height x wind grid
 here = fileparts(mfilename('fullpath'));
 if nargin<1 || isempty(matFile)
     matFile = fullfile(fileparts(here),'results','ris_dynamic.mat');
@@ -21,9 +21,8 @@ files = [rd_fig_irradiance(R,o);rd_fig_main(R,o);rd_fig_turbulence(R,o); ...
 if isfield(R,'serviceRegion')
     files = [files;rd_fig_service(R,o)];
 end
-if isfield(R,'comparison')
-    if exist('rd_fig_delay','file')==2, files = [files;rd_fig_delay(R,o)]; end
-    if exist('rd_fig_routes','file')==2, files = [files;rd_fig_routes(R,o)]; end
+if isfield(R,'delayTable') && ~isempty(R.delayTable)
+    files = [files;rd_fig_delay(R,o)];
 end
 fprintf('Figures written to %s:\n',o.outputFolder);
 fprintf('  %s\n',files);

@@ -1,6 +1,6 @@
 function files = rd_fig_delay(R,o)
 %RD_FIG_DELAY Fig9: Pose-prediction RMS attitude error and OP power penalty across latencies.
-D = R.comparison.delayTable;
+D = R.delayTable;
 winds = unique(D.windMps,'stable');
 iwMain = find(winds==o.mainWindMps,1);
 if isempty(iwMain), iwMain = 1; end

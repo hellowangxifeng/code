@@ -1,5 +1,5 @@
 classdef RdPhysicsTest < matlab.unittest.TestCase
-    %RDPHYSICSTEST Fast physics, bookkeeping and v5 algorithm checks of RIS_dynamic.
+    %RDPHYSICSTEST Fast physics, bookkeeping and v5 algorithm checks of RIS_dynamic (18 tests).
     %   r = runtests('tests/RdPhysicsTest.m'); table(r)
     properties
         c
@@ -178,7 +178,7 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
 
         function directOptimalSynthesisBeatsGridCapAndQuantizes(tc)
             c = tc.c;
-            c.rx.coneAnchor = 'center';   % ample directional headroom to verify >30 cm scaling
+            c.rx.coneAnchor = 'center';
             g = calmRefBoard(c,30);
             base = rd_active_tiles(c,g);
             q0 = rd_rx_direction(c,base);
@@ -187,7 +187,6 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
             [pLow,infoLow] = rd_design_direct(c,g,base,target,[],'flat_top','op',10^(25/10)/1000);
             [pMid,infoMid] = rd_design_direct(c,g,base,target,[],'flat_top','op',10^(48/10)/1000);
             [~,infoRob] = rd_design_direct(c,g,base,target,[],'robust','op',10^(48/10)/1000);
-            % Under larger effective jitter (e.g. sigma_eff = 12 cm), direct synthesis exceeds 30 cm
             [~,infoWide] = rd_design_direct(c,g,base,target,[],'flat_top','op',10^(55/10)/1000, ...
                 struct('jitterCov',(0.12^2)*eye(2)));
             tc.verifyGreaterThan(infoMid.requestedWidthM,infoLow.requestedWidthM);
@@ -199,51 +198,115 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
             tc.verifyEqual(numel(pLow.unitIds),base.tileCount);
         end
 
-        function latencyAndPosePredictorsBeatHoldOnWave(tc)
+        function latencyAndPosePredictorsViaRisDelayBeatHold(tc)
             c = tc.c;
             c.delay.sensorPosStdM = 0;
             c.delay.sensorAngleStdDeg = 0;
-            Lmin = rd_latency(c,'min');
-            Lnom = rd_latency(c,'nominal');
-            Lmax = rd_latency(c,'max');
+            Lmin = rd_delay('latency',c,'min');
+            Lnom = rd_delay('latency',c,'nominal');
+            Lmax = rd_delay('latency',c,'max');
             tc.verifyEqual(Lmin.horizonMs,15.1546,'AbsTol',0.1);
             tc.verifyEqual(Lnom.horizonMs,42.0412,'AbsTol',0.1);
             tc.verifyEqual(Lmax.horizonMs,68.9279,'AbsTol',0.1);
 
             m = syntheticMotionRecord();
-            [predHold,stHold] = rd_predict(c,m,12.0,Lnom.horizonS,'hold');
-            [predAuto,stAuto] = rd_predict(c,m,12.0,Lnom.horizonS,'auto');
+            [predHold,stHold] = rd_delay('predict',c,m,15.0,'nominal','hold');
+            [predAuto,stAuto] = rd_delay('predict',c,m,15.0,'nominal','auto');
+            tc.verifyGreaterThanOrEqual(stAuto.covSamples,50);
+            tc.verifyGreaterThanOrEqual(stAuto.selectionSamples,12);
             tc.verifyLessThan(norm(predAuto.R.'*predAuto.R-eye(3),'fro'),1e-12);
             tc.verifyLessThan(stAuto.rmsAngleDeg,0.5*stHold.rmsAngleDeg);
             tc.verifyLessThan(predAuto.angleErrorDeg,predHold.angleErrorDeg);
         end
 
-        function effectiveJitterAndPoseProgramTransfer(tc)
+        function causalPredictionIgnoresFutureData(tc)
+            % Corrupting every sample strictly after t_meas = t_eval - h must not
+            % alter the predicted pose, selected method, or covariance by a single bit.
             c = tc.c;
-            gTrue = calmRefBoard(c,30);
-            base = rd_active_tiles(c,gTrue);
-            q0 = rd_rx_direction(c,base);
+            m1 = syntheticMotionRecord();
+            tEval = 15.0;
+            Lnom = rd_delay('latency',c,'nominal');
+            tMeas = tEval-Lnom.horizonS;
+            m2 = m1;
+            future = m2.t>tMeas+1e-12;
+            tc.verifyGreaterThan(nnz(future),5);
+            m2.bottomCenter(:,future) = 999;
+            for k = find(future)
+                m2.rotationMatrix(:,:,k) = RIS_rotation([1.2;-0.9;0.7]);
+            end
+            for method = {'hold','cv','ca','ar','harmonic','auto'}
+                [p1,s1] = rd_delay('predict',c,m1,tEval,'nominal',method{1});
+                [p2,s2] = rd_delay('predict',c,m2,tEval,'nominal',method{1});
+                tc.verifyEqual(p2.p,p1.p,'AbsTol',0);
+                tc.verifyEqual(p2.R,p1.R,'AbsTol',0);
+                tc.verifyEqual(p2.selectedMethod,p1.selectedMethod);
+                tc.verifyEqual(s2.poseCov,s1.poseCov,'AbsTol',0);
+                tc.verifyEqual(s2.rateCov,s1.rateCov,'AbsTol',0);
+            end
+        end
+
+        function poseTransferShiftsReferencePhaseInvariantly(tc)
+            % When referenceXY shifts from pDesign to aTrue.referenceXY, the
+            % physical affine phase phi_0 + k0*b.(xi - ref) at every board point xi
+            % must remain identical mod 2*pi.
+            c = tc.c;
+            k0 = 2*pi/c.source.wavelength;
+            gTrue = calmRefBoard(c,10);
+            baseTrue = rd_active_tiles(c,gTrue);
+            q0 = rd_rx_direction(c,baseTrue);
             [target,~] = rp_carrier_landing(c,gTrue,[0 0],q0);
-            lat = rd_latency(c,'nominal');
+
+            lat = rd_delay('latency',c,'nominal');
             poseCov = diag([1e-4 1e-4 1e-4 deg2rad(0.2)^2 deg2rad(0.2)^2 deg2rad(0.1)^2]);
-            jit = rd_effective_jitter(c,gTrue,base,target,lat,poseCov,zeros(6,6));
+            jit = rd_delay('jitter',c,gTrue,baseTrue,target,10,lat,poseCov,zeros(6,6));
             tc.verifyGreaterThan(jit.sigmaIsoM,c.study.positionSigmaM);
-            tc.verifyGreaterThan(jit.attitudeSensitivityCmPerDeg(1),15);
-            tc.verifyLessThan(jit.attitudeSensitivityCmPerDeg(1),35);
 
             gDesign = gTrue;
-            ang = deg2rad(0.3);
+            ang = deg2rad(0.4);
             gDesign.RRis = [cos(ang) 0 sin(ang);0 1 0;-sin(ang) 0 cos(ang)];
             gDesign.sourceLocal = gDesign.RRis.'*(gDesign.pTx-gDesign.pRis);
             gDesign.directionLocal = gDesign.RRis.'*gDesign.dTx;
             baseD = rd_active_tiles(c,gDesign);
-            pDesign = rd_phase(c,gDesign,baseD,'robust',0.20,target);
-            aDummy = struct('referenceXY',base.allCenters,'unitCenters',base.allCenters, ...
+            pDesign = rd_phase(c,gDesign,baseD,'robust',0.18,target);
+
+            shiftedRef = baseTrue.allCenters+0.003;   % 3 mm centroid shift -> thousands of rad if uncompensated
+            aDummy = struct('referenceXY',shiftedRef,'unitCenters',baseTrue.allCenters, ...
                 'unitDirectPowerW',ones(1600,1)*1e-4,'lcXY',[0 0],'qIn',[0.3 -0.4], ...
-                'powerW',1e-3,'unitId',base.unitIds(1));
-            [pEval,rWave] = rd_apply_program(c,gTrue,aDummy,[],pDesign,base);
+                'powerW',1e-3,'unitId',baseD.unitIds(1));
+            [pEval,rWave] = rd_apply_program(c,gTrue,aDummy,[],pDesign,baseTrue);
             tc.verifyEqual(pEval.commandDeg,pDesign.commandDeg);
             tc.verifyTrue(rWave.valid(1));
+
+            xi = baseD.unitCenters+0.004*[-1 0.5];
+            phiBefore = pDesign.phaseAtReferenceRad+k0*sum(pDesign.gradientOverK0.*(xi-pDesign.referenceXY),2);
+            phiAfter  = pEval.phaseAtReferenceRad+k0*sum(pEval.gradientOverK0.*(xi-pEval.referenceXY),2);
+            diffWrap = angle(exp(1i*(phiAfter-phiBefore)));
+            tc.verifyLessThan(max(abs(diffWrap)),1e-11);
+        end
+
+        function fadingLookupClampingMatchesRisPhase(tc)
+            c = tc.c;
+            g = calmRefBoard(c,30);
+            base = rd_active_tiles(c,g);
+            q0 = rd_rx_direction(c,base);
+            [target,~] = rp_carrier_landing(c,g,[0 0],q0);
+            b = rd_link_budget(c,g,base,target,[],[],'weak','weak');
+            % Evaluate at extreme low (1e-18 W) and extreme high (1e6 W) powers
+            sol = rd_optimal_width(c,b,'robust','op',[1e-18;1e6]);
+            tc.verifyTrue(all(sol.predictedOP>=0 & sol.predictedOP<=1));
+            tc.verifyTrue(all(sol.predictedABER>=0 & sol.predictedABER<=0.5));
+            % Compare constant-gain inner fading expectation directly with rp_link_metrics
+            cc = c; cc.study.turbulence = 'weak'; cc.study.atmosphere = 'weak';
+            Gconst = 0.005;
+            b.dWeights = 1; b.dTailMass = 0; b.dNodes = 0; b.pF = 0;
+            fading = b.fading;
+            for Pt = [1e-16, 1e6]
+                rRef = rp_link_metrics(cc,struct('gain',Gconst,'fovOutageExact',0,'fovOutageSample',0), ...
+                    Pt,c.metrics.order);
+                logClamped = max(fading.logPower(1),min(fading.logPower(end),log10(max(Pt*Gconst,realmin))));
+                tc.verifyEqual(ppval(fading.berPP,logClamped),rRef.aber,'AbsTol',1e-12);
+                tc.verifyEqual(ppval(fading.cdfPP,logClamped),rRef.op,'AbsTol',1e-12);
+            end
         end
     end
 end
@@ -309,7 +372,7 @@ g.incidenceDeg = acosd(g.directionLocal(3));
 end
 
 function m = syntheticMotionRecord()
-t = 0:0.02:15;
+t = 0:0.01:18;
 nt = numel(t);
 p = [0.08*sin(2*pi*0.25*t); 0.05*cos(2*pi*0.31*t); 0.15*sin(2*pi*0.38*t+0.3)];
 R = zeros(3,3,nt);

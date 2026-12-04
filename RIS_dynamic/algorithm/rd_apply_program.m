@@ -30,6 +30,10 @@ if ~samePose
     kg = incoming.kz(:,2);
     J = identity.*reshape(-gTrue.sourceLocal(3)./kw+gTrue.hIn./kg,1,1,n)+ ...
         pagemtimes(q3,pagetranspose(q3)).*reshape(-gTrue.sourceLocal(3)./kw.^3+gTrue.hIn./kg.^3,1,1,n);
+    k0 = 2*pi/c.source.wavelength;
+    % Keep physical board-local phase phi_0 + k0 b . (xi - ref) invariant under reference shift!
+    pEval.phaseAtReferenceRad = mod(pDesign.phaseAtReferenceRad+ ...
+        k0*sum(pEval.gradientOverK0.*(ref-pDesign.referenceXY),2),2*pi);
     pEval.referenceXY = ref;
     pEval.unitCenters = aTrue.unitCenters(ids,:);
     pEval.qInAtReference = incoming.q;

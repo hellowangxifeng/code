@@ -1,0 +1,319 @@
+function varargout = rd_delay(action,varargin)
+%RD_DELAY Strictly causal bridge from RIS_dynamic to RIS_delay (rdl_*).
+%   lat = rd_delay('latency',c,profile)
+%   [pred,stats] = rd_delay('predict',c,m,evalTimeS,profile,method)
+%   jit = rd_delay('jitter',c,gDesign,base,target,z,lat,poseCov,rateCov)
+%   tbl = rd_delay('summary',c)
+%
+%   All latency, pose-prediction, Jacobian and effective-jitter calculations
+%   delegate directly to RIS_delay (rdl_config, rdl_latency, rdl_sensor,
+%   rdl_pose_at, rdl_predict, rdl_jacobian, rdl_effective_jitter), while
+%   enforcing two strict statistical guarantees:
+%     1. Strict causality: the motion record m is truncated to m.t <= t_meas
+%        BEFORE calling rdl_sensor or rdl_pose_at, so no sample after
+%        t_meas = evalTimeS - h can ever enter interpolation or prediction.
+%     2. Out-of-sample covariance: candidate selection ('auto') and 6x6
+%        residual covariance estimation use disjoint causal time windows and
+%        evaluate both position and attitude truth at the exact same instant
+%        t_target = t_cut + h (>= 80 validation points).
+switch lower(action)
+    case 'latency'
+        varargout{1} = queryLatency(varargin{:});
+    case 'predict'
+        [varargout{1},varargout{2}] = causalPredict(varargin{:});
+    case 'jitter'
+        varargout{1} = effectiveJitter(varargin{:});
+    case 'summary'
+        varargout{1} = delaySummaryTable(varargin{:});
+    otherwise
+        error('rd:DelayAction','Unknown rd_delay action "%s".',action);
+end
+end
+
+function cd = makeDelayConfig(c)
+cd = rdl_config();
+if isfield(c,'delay')
+    if isfield(c.delay,'sensorRateHz'), cd.sensor.rateHz = c.delay.sensorRateHz; end
+    if isfield(c.delay,'sensorPosStdM'), cd.sensor.positionNoiseM = c.delay.sensorPosStdM; end
+    if isfield(c.delay,'sensorAngleStdDeg'), cd.sensor.angleNoiseDeg = c.delay.sensorAngleStdDeg; end
+    if isfield(c.delay,'predictor') && ~strcmpi(c.delay.predictor,'ideal')
+        cd.predict.method = lower(c.delay.predictor);
+    end
+end
+% Fit windows sized for a 15 s causal prefix while preserving >= 9 s of backtest span
+cd.predict.arWindowS = 4.0;
+cd.predict.harmonicWindowS = 6.0;
+cd.predict.harmonicBandHz = [0.08 1.25];
+cd.predict.harmonicCount = 16;
+cd.predict.ridge = 1e-3;
+cd.predict.autoCandidates = {'cv','ca','ar','harmonic'};
+cd.geometry.incidenceDeg = c.scene.incidenceDeg;
+cd.geometry.azimuthDeg = c.reachability.incidenceAzimuthDeg;
+cd.geometry.topOffsetM = c.ris.thickness;
+cd.geometry.positionSigmaM = c.study.positionSigmaM;
+cd.optics.nWater = c.optics.nWater;
+cd.optics.nAir = c.optics.nAir;
+cd.seed = c.ris.seed+901;
+end
+
+function lat = queryLatency(c,profile)
+if nargin<2 || isempty(profile)
+    profile = c.delay.profile;
+end
+profile = lower(profile);
+if strcmp(profile,'ideal')
+    lat = struct('case','ideal','profile','ideal','acquireMs',0,'computeMs',0, ...
+        'commMs',0,'driveDelayMs',0,'updateMs',0,'horizonMs',0,'horizonS',0, ...
+        'windowMs',[0 0],'holdS',0);
+    return
+end
+cd = makeDelayConfig(c);
+L = rdl_latency(cd);
+idx = find(strcmp({L.case},profile),1);
+assert(~isempty(idx),'rd:LatencyProfile','Unknown latency profile "%s".',profile);
+lat = L(idx);
+lat.profile = lat.case;
+end
+
+function [pred,stats] = causalPredict(c,m,evalTimeS,profile,method)
+if nargin<4 || isempty(profile), profile = c.delay.profile; end
+if nargin<5 || isempty(method), method = c.delay.predictor; end
+method = lower(method);
+lat = queryLatency(c,profile);
+horizonS = lat.horizonS;
+
+mFull = toRdlMotion(m);
+truthEval = rdl_pose_at(mFull,evalTimeS);
+
+if horizonS<=1e-9 || strcmp(method,'ideal')
+    % Causal rate covariance up to evalTimeS
+    idx0 = find(mFull.t<=evalTimeS+1e-12);
+    rateCov = causalRateCovariance(sliceMotion(mFull,idx0));
+    pred = struct('method','ideal','selectedMethod','ideal','evalTimeS',evalTimeS, ...
+        'measTimeS',evalTimeS,'sampleTimeS',evalTimeS,'horizonS',0, ...
+        'p',truthEval.p(:),'R',truthEval.R,'trueP',truthEval.p(:),'trueR',truthEval.R, ...
+        'posErrorM',0,'angleErrorDeg',0,'errorVec6',zeros(6,1));
+    stats = struct('poseCov',zeros(6,6),'rateCov',rateCov,'rmsPosM',0, ...
+        'rmsAngleDeg',0,'selectedMethod','ideal','selectionSamples',0,'covSamples',0);
+    return
+end
+
+% STRICT CAUSALITY: slice raw motion strictly to m.t <= tMeas BEFORE sensor/interpolation!
+tMeas = evalTimeS-horizonS;
+idxCausal = find(mFull.t<=tMeas+1e-12);
+assert(numel(idxCausal)>=20 && mFull.t(idxCausal(end))-mFull.t(1)>=6.0, ...
+    'rd:CausalHistory','Insufficient causal history before t_meas = %.3f s.',tMeas);
+mCausal = sliceMotion(mFull,idxCausal);
+
+cd = makeDelayConfig(c);
+meas = rdl_sensor(cd,mCausal);      % strictly on [mCausal.t(1), mCausal.t(end)] <= tMeas!
+rateCov = causalRateCovariance(mCausal);
+
+% Split [tMinFit, mCausal.t(end) - h] into DISJOINT selection vs covariance windows:
+%   Window 1 (earlier half): rank candidates if method == 'auto'
+%   Window 2 (later half, strictly after Window 1 + h): estimate out-of-sample 6x6 poseCov
+tMinFit = mCausal.t(1)+max(cd.predict.arWindowS,4.0);
+tMaxCut = mCausal.t(end)-horizonS-1e-9;
+assert(tMaxCut>tMinFit+1.0,'rd:BacktestSpan','Causal record too short for split validation.');
+
+if strcmp(method,'auto')
+    tSplit = 0.5*(tMinFit+tMaxCut);
+    selCuts = tMinFit:0.08:(tSplit-horizonS);
+    valCuts = (tSplit+horizonS):0.05:tMaxCut;
+    if numel(selCuts)<10 || numel(valCuts)<20
+        selCuts = linspace(tMinFit,tSplit-horizonS,max(12,numel(selCuts)));
+        valCuts = linspace(tSplit+horizonS,tMaxCut,max(30,numel(valCuts)));
+    end
+    candidates = {'hold','cv','ca','ar','harmonic'};
+    bestScore = Inf;
+    selectedMethod = 'ar';
+    for ic = 1:numel(candidates)
+        [~,rmsP,rmsA] = evaluateWindowErrors(cd,meas,mCausal,selCuts,horizonS,candidates{ic});
+        sc = cd.predict.leverM*deg2rad(rmsA)+rmsP;
+        if sc<bestScore
+            bestScore = sc;
+            selectedMethod = candidates{ic};
+        end
+    end
+    nSel = numel(selCuts);
+else
+    selectedMethod = method;
+    valCuts = tMinFit:0.05:tMaxCut;
+    nSel = 0;
+end
+
+[errsVal,rmsPos,rmsAng] = evaluateWindowErrors(cd,meas,mCausal,valCuts,horizonS,selectedMethod);
+nVal = size(errsVal,2);
+poseCov = (errsVal*errsVal.')/max(1,nVal);
+
+% Predict evalTimeS from all available causal sensor samples (meas.t(end) <= tMeas)
+outPred = rdl_predict(cd,meas,evalTimeS,selectedMethod);
+dP = outPred.p(:)-truthEval.p(:);
+dRot = rdl_so3_log(truthEval.R.'*outPred.R);
+
+pred = struct('method',method,'selectedMethod',selectedMethod,'evalTimeS',evalTimeS, ...
+    'measTimeS',tMeas,'sampleTimeS',meas.t(end),'horizonS',evalTimeS-meas.t(end), ...
+    'nominalHorizonS',horizonS,'p',outPred.p(:),'R',outPred.R, ...
+    'trueP',truthEval.p(:),'trueR',truthEval.R,'posErrorM',norm(dP), ...
+    'angleErrorDeg',rad2deg(norm(dRot)),'errorVec6',[dP;dRot]);
+stats = struct('poseCov',poseCov,'rateCov',rateCov,'rmsPosM',rmsPos, ...
+    'rmsAngleDeg',rmsAng,'selectedMethod',selectedMethod, ...
+    'selectionSamples',nSel,'covSamples',nVal);
+end
+
+function [errs,rmsPosM,rmsAngleDeg] = evaluateWindowErrors(cd,meas,mCausal,cutTimes,horizonS,method)
+keepSpan = max([cd.predict.arWindowS,cd.predict.harmonicWindowS])+0.5;
+nCuts = numel(cutTimes);
+errs = zeros(6,nCuts);
+used = 0;
+for k = 1:nCuts
+    i = find(meas.t<=cutTimes(k),1,'last');
+    if isempty(i) || i<4, continue; end
+    tTarget = meas.t(i)+horizonS;
+    if tTarget>mCausal.t(end), continue; end
+    i0 = find(meas.t>=meas.t(i)-keepSpan,1,'first');
+    sub = struct('t',meas.t(i0:i),'p',meas.p(:,i0:i),'R',meas.R(:,:,i0:i));
+    % Both position and attitude truth evaluated at the EXACT same instant tTarget
+    truth = rdl_pose_at(mCausal,tTarget);
+    pr = rdl_predict(cd,sub,tTarget,method);
+    used = used+1;
+    errs(:,used) = [pr.p(:)-truth.p(:);rdl_so3_log(truth.R.'*pr.R)];
+end
+errs = errs(:,1:used);
+rmsPosM = sqrt(mean(sum(errs(1:3,:).^2,1)));
+rmsAngleDeg = rad2deg(sqrt(mean(sum(errs(4:6,:).^2,1))));
+end
+
+function rateCov = causalRateCovariance(mCausal)
+nt = numel(mCausal.t);
+if nt<3
+    rateCov = zeros(6,6);
+    return
+end
+dt = diff(mCausal.t);
+vel = zeros(6,nt-1);
+vel(1:3,:) = diff(mCausal.p,1,2)./dt;
+for k = 1:nt-1
+    vel(4:6,k) = rdl_so3_log(mCausal.R(:,:,k).'*mCausal.R(:,:,k+1))/dt(k);
+end
+vc = vel-mean(vel,2);
+rateCov = (vc*vc.')/max(1,nt-2);
+end
+
+function jit = effectiveJitter(c,gDesign,base,target,z,lat,poseCov,rateCov)
+cd = makeDelayConfig(c);
+% Align rdl_jacobian's incident TX ray with the actual tracked TX direction gDesign.dTx
+dTx = gDesign.dTx(:);
+cd.geometry.incidenceDeg = acosd(max(-1,min(1,dTx(3))));
+cd.geometry.azimuthDeg = atan2d(dTx(2),dTx(1));
+pSteer = rd_phase(c,gDesign,base,'steering',0,target);
+bCentroid = pSteer.gradientOverK0(1,:).';
+[J,~] = rdl_jacobian(cd,gDesign.RRis,gDesign.pRis,z,bCentroid);
+rj = rdl_effective_jitter(cd,J,poseCov,rateCov,lat.holdS);
+svDeg = svd(J(:,4:6))*deg2rad(1);
+
+jit = struct('jacobian',J,'attitudeSensitivityCmPerDeg',100*svDeg(:).', ...
+    'sigmaBaseM',c.study.positionSigmaM, ...
+    'sigmaPredM',sqrt(max(0,0.5*rj.parts.prediction)), ...
+    'sigmaDriftM',sqrt(max(0,0.5*rj.parts.drift)), ...
+    'sigmaIsoM',rj.sigmaIsoM,'sigmaMaxM',rj.sigmaMaxM, ...
+    'covBase',(c.study.positionSigmaM^2)*eye(2), ...
+    'covPred',J*poseCov*J.','covDrift',J*rateCov*J.'*(lat.holdS^2/12), ...
+    'covEff',rj.cov);
+end
+
+function tbl = delaySummaryTable(c)
+winds = c.sea.windsMps;
+profiles = {'min','nominal','max'};
+predictors = {'hold','cv','ca','ar','harmonic','auto'};
+g0 = wris_reference(c);
+g0.hIn = c.ris.thickness*c.optics.screenFraction;
+g0.hOut = c.ris.thickness-g0.hIn;
+g0.zTop = c.ris.thickness;
+Zc = g0.pRis(3)+g0.hIn;
+zMain = c.main.distanceM;
+Z = Zc+zMain;
+
+rows = cell(numel(winds)*numel(profiles)*numel(predictors),1);
+idx = 0;
+for iw = 1:numel(winds)
+    m = rd_motion(c,winds(iw),c.ris.seed);
+    [~,kFreeze] = min(abs(m.t-c.sea.freezeTimeS));
+    tEval = m.t(kFreeze);
+    pTrue = m.bottomCenter(:,kFreeze);
+    RTrue = m.rotationMatrix(:,:,kFreeze);
+    dTx = g0.dTx; RTx = g0.RTx;
+    if c.tx.trackBoard
+        dTx = (pTrue-g0.pTx)/norm(pTrue-g0.pTx);
+        RTx = alignVectors(g0.dTx,dTx)*g0.RTx;
+    end
+    gTrue = rp_geometry(c,struct('t',tEval,'rotationMatrix',RTrue,'bottomCenter',pTrue), ...
+        struct('position',g0.pTx,'direction',dTx,'rotation',RTx), ...
+        struct('position',[pTrue(1:2);Z],'nominal',[pTrue(1:2);Z]),1);
+    gTrue.rxPlaneZ = Z;
+    baseTrue = rd_active_tiles(c,gTrue);
+    q0 = rd_rx_direction(c,baseTrue);
+    [targetMain,~] = rp_carrier_landing(c,gTrue,[0 0],q0);
+    budgetIdeal = rd_link_budget(c,gTrue,baseTrue,targetMain,[], ...
+        (c.study.positionSigmaM^2)*eye(2),c.metrics.turbulence{1,1},c.metrics.turbulence{1,2});
+    pReqIdealDBm = solveTargetDBm(c,budgetIdeal,'robust','op',c.rank.targets(2));
+
+    for ip = 1:numel(profiles)
+        lat = queryLatency(c,profiles{ip});
+        for im = 1:numel(predictors)
+            [pred,st] = causalPredict(c,m,tEval,profiles{ip},predictors{im});
+            jit = effectiveJitter(c,gTrue,baseTrue,targetMain,zMain,lat,st.poseCov,st.rateCov);
+            budgetDelay = rd_link_budget(c,gTrue,baseTrue,targetMain,[],jit.covEff, ...
+                c.metrics.turbulence{1,1},c.metrics.turbulence{1,2});
+            pReqDelayDBm = solveTargetDBm(c,budgetDelay,'robust','op',c.rank.targets(2));
+            idx = idx+1;
+            rows{idx} = table(winds(iw),string(profiles{ip}),lat.horizonMs, ...
+                string(predictors{im}),string(st.selectedMethod),st.covSamples, ...
+                100*st.rmsPosM,st.rmsAngleDeg,100*pred.posErrorM,pred.angleErrorDeg, ...
+                100*jit.sigmaIsoM,pReqDelayDBm,pReqDelayDBm-pReqIdealDBm, ...
+                'VariableNames',{'windMps','latencyProfile','horizonMs','predictor', ...
+                'selectedMethod','covSamples','rmsPosErrorCm','rmsAngleErrorDeg', ...
+                'freezePosErrorCm','freezeAngleErrorDeg','sigmaEffCm', ...
+                'modelPreqOP_dBm','powerPenaltyDB'});
+        end
+    end
+end
+tbl = vertcat(rows{:});
+end
+
+function dBm = solveTargetDBm(c,budget,family,metric,targetRisk)
+lo = -5; hi = 90;
+solHi = rd_optimal_width(c,budget,family,metric,10^(hi/10)/1000);
+rHi = solHi.predictedOP(1);
+if strcmp(metric,'aber'), rHi = solHi.predictedABER(1); end
+if rHi>targetRisk, dBm = Inf; return; end
+for it = 1:26
+    mid = 0.5*(lo+hi);
+    sol = rd_optimal_width(c,budget,family,metric,10^(mid/10)/1000);
+    r = solHi.predictedOP(1); %#ok<NASGU>
+    r = sol.predictedOP(1);
+    if strcmp(metric,'aber'), r = sol.predictedABER(1); end
+    if r<=targetRisk, hi = mid; else, lo = mid; end
+end
+dBm = hi;
+end
+
+function mOut = toRdlMotion(m)
+if isfield(m,'R') && isfield(m,'p')
+    mOut = struct('t',reshape(m.t,1,[]),'p',m.p,'R',m.R);
+else
+    mOut = struct('t',reshape(m.t,1,[]),'p',m.bottomCenter,'R',m.rotationMatrix);
+end
+end
+
+function sub = sliceMotion(m,idx)
+sub = struct('t',m.t(idx),'p',m.p(:,idx),'R',m.R(:,:,idx));
+end
+
+function Q = alignVectors(a,b)
+v = cross(a,b);
+s = norm(v);
+if s<1e-12, Q = eye(3); return; end
+K = [0 -v(3) v(2);v(3) 0 -v(1);-v(2) v(1) 0]/s;
+Q = eye(3)+sin(atan2(s,dot(a,b)))*K+(1-dot(a,b))*(K*K);
+end

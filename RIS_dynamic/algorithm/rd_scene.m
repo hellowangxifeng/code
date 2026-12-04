@@ -4,9 +4,9 @@ function s = rd_scene(c,wind)
 %   1. Directional Neumann sea (sea_wave) drives 6-DOF board motion (rd_motion).
 %      At arrival instant t* = c.sea.freezeTimeS the true board pose is
 %      (R_true, p_true) and the rough sea surface is eta(x,y,t*).
-%   2. Causal pose prediction (rd_latency, rd_predict): from history t <= t* - h
+%   2. Causal pose prediction via RIS_delay (rd_delay): from samples m.t <= t* - h
 %      predicts (R_hat, p_hat) for phase synthesis (gDesign) and estimates
-%      prediction residual covariance poseCov and window drift rateCov.
+%      out-of-sample residual covariance poseCov and window drift rateCov.
 %   3. 99.9% incident-spot tile selection (rd_active_tiles): retains only the
 %      ~230 illuminated tiles instead of all 1600 tiles, cutting reachable-cone
 %      and phase-synthesis cost by ~5x.
@@ -19,8 +19,8 @@ tEval = m.t(k);
 pTrue = m.bottomCenter(:,k);
 RTrue = m.rotationMatrix(:,:,k);
 
-latency = rd_latency(c);
-[pred,predStats] = rd_predict(c,m,tEval,latency.horizonS,c.delay.predictor);
+latency = rd_delay('latency',c);
+[pred,predStats] = rd_delay('predict',c,m,tEval,c.delay.profile,c.delay.predictor);
 pHat = pred.p;
 RHat = pred.R;
 
@@ -92,7 +92,7 @@ pose = struct('timeS',tEval,'tiltDeg',acosd(min(1,RTrue(3,3))),'heaveM',pTrue(3)
     'coveredTiles',designBase.tileCount,'coverageFraction',designBase.coverageFraction, ...
     'latencyProfile',latency.profile,'horizonMs',latency.horizonMs, ...
     'predictor',pred.selectedMethod,'predPosErrorM',pred.posErrorM, ...
-    'predAngleErrorDeg',pred.angleErrorDeg);
+    'predAngleErrorDeg',pred.angleErrorDeg,'covSamples',predStats.covSamples);
 ledger = rmfield(air,{'pos','dir','power','ballistic'});
 s = struct('wind',wind,'g',g,'gDesign',gDesign,'g0',g0,'Zc',Zc,'q0',q0,'cone',cone, ...
     'placement',placement,'mc',mc,'a',a,'trueBase',trueBase,'designBase',designBase, ...

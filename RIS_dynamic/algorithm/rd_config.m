@@ -4,10 +4,10 @@ function c = rd_config(profile)
 %   c = rd_config('smoke')   fast end-to-end check written to results/smoke
 %
 %   Key v5 capabilities:
-%     1. 99.9% incident-spot tile truncation (c.ris.spotCoverage = 0.999)
+%     1. 99.9% incident-spot tile truncation (c.array.spotCoverage = 0.999)
 %     2. Direct link-budget optimal spot & phase synthesis (no 19-grid enumeration)
-%     3. Causal pose prediction under LC/sensor/driver latency + effective jitter
-%     4. Global RX service-region analysis and Route A vs Route B benchmark
+%     3. Causal pose prediction & effective jitter via RIS_delay (rdl_*)
+%     4. Per-height RX service-region analysis across dynamic sea states
 if nargin==0, profile = 'production'; end
 profile = validatestring(profile,{'production','smoke'});
 rd_setup();
@@ -33,25 +33,28 @@ c.reachability.incidencePolarDeg = c.scene.incidenceDeg;
 c.tx.trackBoard = true;                 % TX re-points at the (predicted) board centre
 c.array.spotCoverage = 0.999;           % retain minimal tiles covering 99.9% of incident spot
 
-%% Sea: directional Neumann sea driving 6-DOF board motion and rough surface
+%% Sea: directional Neumann sea driving 6-DOF board motion (100 Hz step for causal delay)
 c.sea.windsMps = [3 9 12];              % RIS_float range: 3-25 m/s
 c.sea.windDirectionDeg = 50;
 c.sea.freezeTimeS = 15;                 % optical evaluation instant inside motion record (s)
 c.ris.windAngleDeg = c.sea.windDirectionDeg;
-c.ris.duration = 20; c.ris.dt = 0.05; c.ris.startTime = 25; c.ris.seed = 600;
+c.ris.duration = 20; c.ris.dt = 0.01; c.ris.startTime = 25; c.ris.seed = 600;
 
-%% Phase-modulation latency & pose prediction (Requirement 3)
-% Hardware latency budget: T_acq 5-10 ms, T_cmp 1-5 ms, T_com 1-5 ms, LC t_r 10-60 ms
+%% Phase-modulation latency & pose prediction via RIS_delay (Requirement 3)
+% Hardware latency budget in rdl_config: T_acq 5-10 ms, T_cmp 1-5 ms, T_com 1-5 ms, LC t_r 10-60 ms
 c.delay.profile = 'nominal';            % 'ideal' (0 ms) | 'min' (15.2 ms) | 'nominal' (42.0 ms) | 'max' (68.9 ms)
 c.delay.predictor = 'auto';             % 'ideal' | 'hold' | 'cv' | 'ca' | 'ar' | 'harmonic' | 'auto'
-c.delay.sensorPosStdM = 0.002;          % 2 mm position measurement noise
-c.delay.sensorAngleStdDeg = 0.05;       % 0.05 deg IMU attitude measurement noise
+c.delay.sensorRateHz = 200;             % IMU/GNSS sampling rate passed to rdl_sensor
+c.delay.sensorPosStdM = 0.005;          % per-axis position noise (m), matching rdl_config
+c.delay.sensorAngleStdDeg = 0.05;       % per-axis attitude noise (deg), matching rdl_config
 
 %% Receiver & global service-region grid (Requirement 2)
 c.rx.placement = 'frozen';              % 'frozen' or 'calm'
 c.rx.coneAnchor = 'edge';               % 'edge' (normal-ward + margin) or 'center' (wave-robust centre)
 c.rx.carrierMargin = 0.03;              % inward direction-cosine margin for 'edge'
 c.service.gridBins = 81;                % world exit direction-cosine grid resolution
+c.service.maxFixedWidthPenaltyDB = 0.5; % Condition (b): fixed-R* transferability threshold (dB)
+c.service.maxLocationLossDB = 3.0;      % Excess Fresnel/projection loss limit vs cone best (dB)
 c.study.fovHalfAngleRad = 0.130;        % receiver FOV half-angle (rad)
 c.study.samples = 8192;                 % paired Sobol jitter / pointing-error samples
 c.study.turbulence = 'weak';
@@ -60,11 +63,11 @@ c.study.atmosphere = 'weak';
 %% Direct optimal RIS phase synthesis (Requirement 1, replacing 19-width grid enumeration)
 c.design.families = {'flat_top','robust'};
 c.design.anchorPowersDBm = [20 30 42 48 56];   % operating SNR anchors for unique w*(P_t) synthesis
-c.design.mergeToleranceM = 0.015;              % merge direct optimal widths within 1.5 cm
+c.design.mergeToleranceM = 0.015;              % medoid cluster half-width tolerance (m)
 c.design.optimizeExponent = false;             % true: joint 2D (w*, k*) optimization for Robust
 
 %% Complex field: Fresnel/CZT per active tile, neighbour-ring pixel coherence
-c.wave.receiverHalfWidthM = 0.60;       % map covers RX +- 5 sigma_eff + aperture (including wide optimal spots)
+c.wave.receiverHalfWidthM = 0.60;       % map covers RX +- 5 sigma_eff + aperture
 c.wave.pixelsPerRadius = 4;
 c.wave.minBins = 128; c.wave.maxBins = 256;
 c.wave.beamletGuardLobes = 64;
@@ -107,9 +110,9 @@ if strcmp(profile,'smoke')
     c.scene.distancesM = [10 30];
     c.sea.windsMps = 3;
     c.main.windMps = 3;
-    c.ris.duration = 16;
+    c.ris.duration = 18;
     c.design.anchorPowersDBm = [30 48];
-    c.design.mergeToleranceM = 0.025;
+    c.design.mergeToleranceM = 0.020;
     c.service.gridBins = 41;
     c.mc.photons = 3e4;
     c.validation.photons = 5e4;

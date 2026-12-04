@@ -22,7 +22,7 @@ samples = rp_link_samples(c);
 origin = [gTrue.pRis(1:2).',gTrue.pRis(3)+c.ris.thickness];
 rx = rd_receiver(c,origin,target,Z,samples);
 
-jit = rd_effective_jitter(c,gDesign,s.designBase,target,s.latency, ...
+jit = rd_delay('jitter',c,gDesign,s.designBase,target,z,s.latency, ...
     s.predStats.poseCov,s.predStats.rateCov);
 fprintf(['[condition] U = %g m/s, z = %g m: RX (%.2f, %.2f, %.2f) m, ' ...
     'sigma_eff = %.2f cm (base %.1f + pred %.2f + drift %.2f cm)\n'], ...
@@ -117,17 +117,25 @@ plan = struct('anchorPowersDBm',c.design.anchorPowersDBm, ...
 end
 
 function [wOut,kOut] = mergeWidths(wIn,kIn,tol)
+% Drift-free complete-linkage medoid clustering:
+%   1. The focusing anchor wSorted(1) (= w_min) is always preserved verbatim.
+%   2. Each subsequent cluster collects points within <= 2*tol of its start
+%      and picks the exact medoid wSorted(iMed), so every wOut is an exact
+%      solved optimal width and every input lies within <= tol of its medoid.
 [wSorted,ord] = sort(wIn(:));
 kSorted = kIn(ord);
+keep = [true; diff(wSorted)>1e-7];
+wSorted = wSorted(keep);
+kSorted = kSorted(keep);
+
 wOut = wSorted(1);
 kOut = kSorted(1);
-for i = 2:numel(wSorted)
-    if wSorted(i)-wOut(end)>tol
-        wOut(end+1,1) = wSorted(i); %#ok<AGROW>
-        kOut(end+1,1) = kSorted(i); %#ok<AGROW>
-    else
-        wOut(end) = 0.5*(wOut(end)+wSorted(i));
-        kOut(end) = 0.5*(kOut(end)+kSorted(i));
-    end
+idx = find(wSorted>wSorted(1)+tol,1,'first');
+while ~isempty(idx) && idx<=numel(wSorted)
+    iEnd = find(wSorted<=wSorted(idx)+2*tol,1,'last');
+    iMed = round(0.5*(idx+iEnd));
+    wOut(end+1,1) = wSorted(iMed); %#ok<AGROW>
+    kOut(end+1,1) = kSorted(iMed); %#ok<AGROW>
+    idx = iEnd+1;
 end
 end

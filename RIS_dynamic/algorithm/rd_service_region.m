@@ -1,17 +1,33 @@
 function S = rd_service_region(c)
 %RD_SERVICE_REGION Universally applicable RX direction/position region (Requirement 2).
 %   S = rd_service_region(c)
-%   Evaluates where a fixed world-frame receiver x_0 (jittering by sigma_p)
-%   can be served by the direct optimal phase rule across dynamic sea states,
-%   using the 99.9% incident-spot-covered RIS tiles at every wave instant:
-%     (a) Unsaturated reachability: l_d(t) + Delta_d <= q_loc,d(x_0,t) <= h_d(t) - Delta_d
-%     (b) Link-power optimality: required power P_req(x_0) and fixed-width
-%         transfer penalty DeltaP_fixedW(x_0) <= 0.5 dB
-%     (c) Sea-state availability: Pr_t[x_0 in Omega(t)] >= 0.95, 0.99.
+%   For every wind speed U and every RX height z, evaluates where a fixed
+%   world-frame receiver x_0 (jittering by sigma_p) is validly served by the
+%   direct optimal phase synthesis using the 99.9% spot-covered RIS tiles:
+%     (a) Unsaturated reachability at wave instant t_k:
+%         l_d(t_k) + Delta_d(x_0,z,t_k) <= q_loc,d(x_0,z,t_k) <= h_d(t_k) - Delta_d
+%     (b) Link optimality at height z (solved numerically per height, no heuristic fit):
+%         * fixed-width transfer penalty:
+%             DeltaP_fixedW(x_0,z) = P_req(w*(x_ref,z); x_0,z) - P_req(w*(x_0,z); x_0,z)
+%             <= c.service.maxFixedWidthPenaltyDB (default 0.5 dB, Section 2.1(b))
+%         * excess Fresnel/projection location loss:
+%             DeltaP_loc(x_0,z) = P_req(w*(x_0,z); x_0,z) - min_Omega P_req(w*; .,z)
+%             <= c.service.maxLocationLossDB (default 3.0 dB, Section 2.4)
+%     (c) Sea-state availability across time:
+%         Pr_t[x_0 in Omega_reach(t)] >= 0.99 (Omega_99) or >= 0.95 (Omega_95).
 nGrid = 81;
-if isfield(c,'service') && isfield(c.service,'gridBins')
-    nGrid = c.service.gridBins;
+maxFixedWDB = 0.5;
+maxLocLossDB = 3.0;
+if isfield(c,'service')
+    if isfield(c.service,'gridBins'), nGrid = c.service.gridBins; end
+    if isfield(c.service,'maxFixedWidthPenaltyDB')
+        maxFixedWDB = c.service.maxFixedWidthPenaltyDB;
+    end
+    if isfield(c.service,'maxLocationLossDB')
+        maxLocLossDB = c.service.maxLocationLossDB;
+    end
 end
+
 sMax = sin(deg2rad(66));
 sAxis = linspace(-sMax,sMax,nGrid);
 [SX,SY] = meshgrid(sAxis,sAxis);
@@ -19,6 +35,11 @@ ds = sAxis(2)-sAxis(1);
 s2 = SX.^2+SY.^2;
 inCone = s2<sin(deg2rad(65))^2;
 SZ = sqrt(max(1e-6,1-s2));
+validIdx = find(inCone);
+nValid = numel(validIdx);
+sxV = SX(validIdx);
+syV = SY(validIdx);
+szV = SZ(validIdx);
 
 g0 = calmBoardGeometry(c);
 Zc = g0.pRis(3)+g0.hIn;
@@ -69,76 +90,41 @@ for iw = 1:nw
         activeCountT(jf) = nCov;
     end
     windCones{iw} = struct('wind',winds(iw),'frames',frames,'lo',loT,'hi',hiT, ...
-        'pTop',pTopT,'R',RT,'meanActiveTiles',mean(activeCountT), ...
-        'minActiveTiles',min(activeCountT),'maxActiveTiles',max(activeCountT));
-end
-
-% Reference optimal width at the calm centre-cone RX at main distance
-izMain = find(distances==c.main.distanceM,1);
-if isempty(izMain), izMain = 1; end
-gRef = g0; gRef.rxPlaneZ = Zc+distances(izMain);
-[xyRef,~] = rp_carrier_landing(c,gRef,[0 0],qCenterCalm);
-budgetRef = rd_link_budget(c,gRef,baseCalm,xyRef,[],[], ...
-    c.metrics.turbulence{1,1},c.metrics.turbulence{1,2});
-PreqRef = solveRequiredPowerW(c,budgetRef,'robust','op',c.rank.targets(2));
-solRef = rd_optimal_width(c,budgetRef,'robust','op',PreqRef);
-wRef = solRef.widthM(1);
-
-% Static no-re-aiming tolerance radius d_max (Marcum Q1(d/sigma, R*/sigma) <= OP_target)
-dMaxStaticM = noReaimToleranceM(budgetRef.sigmaEffM,hypot(wRef,budgetRef.beamletRadiusM), ...
-    c.rank.targets(2));
-
-% Precompute calm-sea link penalty map on the direction grid (depends weakly on z via Delta_d)
-validIdx = find(inCone);
-nValid = numel(validIdx);
-sxV = SX(validIdx);
-syV = SY(validIdx);
-szV = SZ(validIdx);
-
-% Fast analytical required power across the direction grid at reference z
-TgaV = rp_fresnel(c.optics.nGlass,c.optics.nAir,[sxV,syV]);
-etaV = (baseCalm.coveredDirectPowerW/c.source.power)*TgaV;
-meanCos = budgetRef.kappaCos*budgetRef.sZ;
-kappaCosV = meanCos./szV;
-% Closed-form OP=target power ratio scales inversely with (eta * kappaCos)
-scaleDB = -10*log10(max(etaV.*kappaCosV,1e-12)/max(budgetRef.eta*budgetRef.kappaCos,1e-12));
-PreqRefDBm = 10*log10(1000*PreqRef);
-PreqGridDBm = nan(nGrid,nGrid);
-PreqGridDBm(validIdx) = PreqRefDBm+scaleDB;
-
-% Fixed-width penalty when reusing wRef instead of re-solving w*(x_0)
-fixedWidthPenaltyDB = zeros(nGrid,nGrid);
-% Evaluate exact penalty on a coarser subset or analytically via R*(P_t) shift:
-% Since Preq(x_0) * eta(x_0) * kappaCos(x_0) = const, the dimensionless SNR margin y*
-% at OP = target is IDENTICAL across all x_0! Only Rb(L) varies slightly with L = z/s_z.
-for iv = 1:nValid
-    Lratio = budgetRef.sZ/szV(iv);
-    rbLocal = budgetRef.beamletRadiusM*Lratio;
-    Rstar = hypot(wRef,budgetRef.beamletRadiusM);
-    wIdeal = max(c.study.minimumWidthM,sqrt(max(0,Rstar^2-rbLocal^2)));
-    relDiff = (hypot(wRef,rbLocal)-hypot(wIdeal,rbLocal))/max(Rstar,1e-6);
-    % Quadratic curvature of J(R) around R* (~7 dB per 30% relative width mismatch)
-    fixedWidthPenaltyDB(validIdx(iv)) = 75*relDiff^2;
+        'pTop',pTopT,'R',RT,'meanActiveTiles',mean(activeCountT));
 end
 
 regionCells = cell(nz,nw);
 summaryRows = cell(nz*nw,1);
 rowCounter = 0;
+heightInfo = repmat(struct('distanceM',0,'referenceWidthM',0,'noReaimToleranceM',0),1,nz);
 
-for iw = 1:nw
-    wc = windCones{iw};
-    nf = size(wc.lo,1);
-    for iz = 1:nz
-        z = distances(iz);
-        Z = Zc+z;
-        X0 = topCalm(1)+z*(sxV./szV);
-        Y0 = topCalm(2)+z*(syV./szV);
-        worldPts = [X0,Y0,repmat(Z,nValid,1)];
+% Solve per height z: exact reference width, availability across winds, and exact P_req maps
+for iz = 1:nz
+    z = distances(iz);
+    Z = Zc+z;
+    gz = g0;
+    gz.rxPlaneZ = Z;
+    [xyRef,~] = rp_carrier_landing(c,gz,[0 0],qCenterCalm);
+    budgetRef = rd_link_budget(c,gz,baseCalm,xyRef,[],[], ...
+        c.metrics.turbulence{1,1},c.metrics.turbulence{1,2});
+    PreqRefW = solveRequiredPowerW(c,budgetRef,'robust','op',c.rank.targets(2));
+    solRef = rd_optimal_width(c,budgetRef,'robust','op',PreqRefW);
+    wRefZ = solRef.widthM(1);
+    rSpotRefZ = hypot(wRefZ,budgetRef.beamletRadiusM);
+    dMaxZ = noReaimToleranceM(budgetRef.sigmaEffM,rSpotRefZ,c.rank.targets(2));
+    heightInfo(iz) = struct('distanceM',z,'referenceWidthM',wRefZ,'noReaimToleranceM',dMaxZ);
 
-        % Optimal physical spot radius at height z (for unsaturated margin Delta_d)
-        rMargin = max(0.08,hypot(wRef,budgetRef.beamletRadiusM*z/distances(izMain)));
+    X0 = topCalm(1)+z*(sxV./szV);
+    Y0 = topCalm(2)+z*(syV./szV);
+    worldPts = [X0,Y0,repmat(Z,nValid,1)];
+
+    % 1. Compute sea-state reachability map for every wind at height z
+    availByWind = cell(1,nw);
+    everReachable = false(nValid,1);
+    for iw = 1:nw
+        wc = windCones{iw};
+        nf = size(wc.lo,1);
         availCount = zeros(nValid,1);
-
         for jf = 1:nf
             R = wc.R(:,:,jf);
             dVec = worldPts-wc.pTop(jf,:);
@@ -146,31 +132,52 @@ for iw = 1:nw
             uAir = dVec./max(dist,realmin);
             qLoc = c.optics.nAir*(uAir*R(:,1:2));
             cosBoard = uAir*R(:,3);
-            % Angular margin Delta_d ~ rMargin * cos(theta) / L so all shaped rays stay unsaturated
-            deltaQ = rMargin*max(cosBoard,0.2)./max(dist,1e-3);
+            deltaQ = rSpotRefZ*max(cosBoard,0.2)./max(dist,1e-3);
             ok = cosBoard>0.05 & sum(qLoc.^2,2)<0.98*c.optics.nAir^2 & ...
                 qLoc(:,1)>=wc.lo(jf,1)+deltaQ & qLoc(:,1)<=wc.hi(jf,1)-deltaQ & ...
                 qLoc(:,2)>=wc.lo(jf,2)+deltaQ & qLoc(:,2)<=wc.hi(jf,2)-deltaQ;
             availCount = availCount+double(ok);
         end
+        av = availCount/nf;
+        availByWind{iw} = av;
+        everReachable = everReachable | (av>0);
+    end
+    % Also include the calm cone so calm reference diagnostics are always populated
+    inCalmBox = sxV>=coneCalm.lo(1) & sxV<=coneCalm.hi(1) & ...
+        syV>=coneCalm.lo(2) & syV<=coneCalm.hi(2);
+    evalSub = find(everReachable | inCalmBox);
 
+    % 2. Exact numerical P_req(w*(x_0,z); x_0,z) and P_req(w_ref(z); x_0,z) at height z
+    [PreqOptV,PreqFixedV] = exactHeightPowerMaps(c,gz,baseCalm,budgetRef,wRefZ, ...
+        X0,Y0,sxV,syV,szV,evalSub);
+
+    PreqOptGrid = nan(nGrid,nGrid);
+    PreqFixedGrid = nan(nGrid,nGrid);
+    PreqOptGrid(validIdx) = PreqOptV;
+    PreqFixedGrid(validIdx) = PreqFixedV;
+    fixedPenaltyGrid = max(0,PreqFixedGrid-PreqOptGrid);
+
+    % 3. Assemble per-wind service region at height z
+    dOmega = (ds^2)./SZ;
+    dArea = (z^2)*(ds^2)./(SZ.^4);
+    for iw = 1:nw
         availMap = zeros(nGrid,nGrid);
-        availMap(validIdx) = availCount/nf;
-
-        % Combined applicability: reachable + power penalty <= 3 dB above cone optimum
-        reachAny = availMap>0;
-        if any(reachAny,'all')
-            minPreqDBm = min(PreqGridDBm(reachAny),[],[1 2],'omitnan');
+        availMap(validIdx) = availByWind{iw};
+        reachMask = availMap>0 & isfinite(PreqOptGrid);
+        if any(reachMask,'all')
+            minPreqDBm = min(PreqOptGrid(reachMask),[],[1 2],'omitnan');
         else
-            minPreqDBm = PreqRefDBm;
+            minPreqDBm = 10*log10(1000*PreqRefW);
         end
-        penaltyDB = PreqGridDBm-minPreqDBm;
-        omega99 = availMap>=0.99 & penaltyDB<=3.0;
-        omega95 = availMap>=0.95 & penaltyDB<=3.0;
+        locLossGrid = PreqOptGrid-minPreqDBm;
 
-        % Solid angle dOmega = ds_x ds_y / s_z, plane area dA = z^2 ds_x ds_y / s_z^4
-        dOmega = (ds^2)./SZ;
-        dArea = (z^2)*(ds^2)./(SZ.^4);
+        % Joint applicability (Conditions a, b, c):
+        %   availability >= 1-eps, fixed-width penalty <= 0.5 dB, location loss <= 3.0 dB
+        qualifiesB = isfinite(fixedPenaltyGrid) & fixedPenaltyGrid<=maxFixedWDB & ...
+            isfinite(locLossGrid) & locLossGrid<=maxLocLossDB;
+        omega99 = availMap>=0.99 & qualifiesB;
+        omega95 = availMap>=0.95 & qualifiesB;
+
         solidAngle99Sr = sum(dOmega(omega99));
         solidAngle95Sr = sum(dOmega(omega95));
         area99M2 = sum(dArea(omega99));
@@ -178,36 +185,49 @@ for iw = 1:nw
         eqHalfAngle99Deg = rad2deg(acos(max(-1,min(1,1-solidAngle99Sr/(2*pi)))));
         eqHalfAngle95Deg = rad2deg(acos(max(-1,min(1,1-solidAngle95Sr/(2*pi)))));
 
-        % Recommended RX direction: maximize availability, break ties by lowest PreqDBm
-        score = availMap-0.01*max(0,penaltyDB);
-        score(~inCone) = -Inf;
+        if any(omega95,'all')
+            maxFixedPen95 = max(fixedPenaltyGrid(omega95),[],[1 2],'omitnan');
+        elseif any(reachMask,'all')
+            maxFixedPen95 = min(fixedPenaltyGrid(reachMask),[],[1 2],'omitnan');
+        else
+            maxFixedPen95 = NaN;
+        end
+
+        score = availMap-0.01*max(0,locLossGrid)-0.02*max(0,fixedPenaltyGrid);
+        score(~inCone | ~isfinite(score)) = -Inf;
         [~,bestFlat] = max(score(:));
         sRec = [SX(bestFlat),SY(bestFlat)];
         szRec = SZ(bestFlat);
         recXY = topCalm(1:2)+z*(sRec/szRec);
         availRec = availMap(bestFlat);
 
-        % Availability at the calm edge placement qEdgeCalm
         availEdge = interp2(SX,SY,availMap,qEdgeCalm(1),qEdgeCalm(2),'linear',0);
         availCenter = interp2(SX,SY,availMap,qCenterCalm(1),qCenterCalm(2),'linear',0);
 
         regionCells{iz,iw} = struct('wind',winds(iw),'distanceM',z,'Z',Z, ...
-            'availability',single(availMap),'penaltyDB',single(penaltyDB), ...
+            'referenceWidthM',wRefZ,'noReaimToleranceM',dMaxZ, ...
+            'availability',single(availMap), ...
+            'requiredPowerOptDBm',single(PreqOptGrid), ...
+            'fixedWidthPenaltyDB',single(fixedPenaltyGrid), ...
+            'locationLossDB',single(locLossGrid), ...
             'omega99',omega99,'omega95',omega95, ...
             'solidAngle99Sr',solidAngle99Sr,'solidAngle95Sr',solidAngle95Sr, ...
             'eqHalfAngle99Deg',eqHalfAngle99Deg,'eqHalfAngle95Deg',eqHalfAngle95Deg, ...
             'area99M2',area99M2,'area95M2',area95M2, ...
+            'maxFixedWidthPenalty95DB',maxFixedPen95, ...
             'recommendedS',sRec,'recommendedXY',recXY,'recommendedAvailability',availRec, ...
             'edgeS',qEdgeCalm,'edgeAvailability',availEdge, ...
             'centerS',qCenterCalm,'centerAvailability',availCenter, ...
-            'meanActiveTiles',wc.meanActiveTiles);
+            'meanActiveTiles',windCones{iw}.meanActiveTiles);
 
         rowCounter = rowCounter+1;
-        summaryRows{rowCounter} = table(winds(iw),z,wc.meanActiveTiles, ...
+        summaryRows{rowCounter} = table(winds(iw),z,windCones{iw}.meanActiveTiles, ...
+            100*wRefZ,100*dMaxZ,maxFixedPen95, ...
             solidAngle99Sr,eqHalfAngle99Deg,area99M2, ...
             solidAngle95Sr,eqHalfAngle95Deg,area95M2, ...
             availEdge,availCenter,availRec,sRec(1),sRec(2),recXY(1),recXY(2), ...
             'VariableNames',{'windMps','distanceM','meanCoveredTiles999', ...
+            'refOptimalWidthCm','noReaimToleranceCm','maxFixedWidthPenalty95DB', ...
             'solidAngle99Sr','coneHalfAngle99Deg','planeArea99M2', ...
             'solidAngle95Sr','coneHalfAngle95Deg','planeArea95M2', ...
             'calmEdgeAvailability','calmCenterAvailability','recommendedAvailability', ...
@@ -215,16 +235,151 @@ for iw = 1:nw
     end
 end
 
+izMain = find(distances==c.main.distanceM,1);
+if isempty(izMain), izMain = 1; end
 regions = reshape([regionCells{:}],nz,nw);
 S = struct('sAxis',sAxis,'SX',single(SX),'SY',single(SY),'inCone',inCone, ...
     'calmCone',coneCalm,'qEdgeCalm',qEdgeCalm,'qCenterCalm',qCenterCalm, ...
-    'referenceWidthM',wRef,'noReaimToleranceM',dMaxStaticM, ...
-    'fixedWidthPenaltyDB',single(fixedWidthPenaltyDB), ...
+    'maxFixedWidthPenaltyDB',maxFixedWDB,'maxLocationLossDB',maxLocLossDB, ...
+    'heightInfo',heightInfo, ...
+    'referenceWidthM',heightInfo(izMain).referenceWidthM, ...
+    'noReaimToleranceM',heightInfo(izMain).noReaimToleranceM, ...
     'regions',regions,'summaryTable',vertcat(summaryRows{:}));
 end
 
+function [PreqOptV,PreqFixedV] = exactHeightPowerMaps(c,gz,baseCalm,budgetRef,wRefZ, ...
+    X0,Y0,sxV,syV,szV,evalSub)
+% Vectorized exact numerical solver for P_req(w*(x_0,z); x_0,z) and P_req(w_ref(z); x_0,z).
+PreqOptV = nan(numel(X0),1);
+PreqFixedV = nan(numel(X0),1);
+if isempty(evalSub), return; end
+
+nSub = numel(evalSub);
+centroid = sum(baseCalm.referenceXY.*baseCalm.weights,1);
+par = rp_paraxial(c,gz,centroid,[X0(evalSub),Y0(evalSub)]);
+H0 = sum(baseCalm.incomingH.*reshape(baseCalm.weights,1,1,[]),3);
+ap = c.array.apertureM(:);
+rbSub = zeros(nSub,1);
+wMaxSub = zeros(nSub,1);
+cone = budgetRef.cone;
+wMin = c.study.minimumWidthM;
+for u = 1:nSub
+    B0 = par.B(:,:,u);
+    M0 = par.A(:,:,u)+H0;
+    invB = B0\eye(2);
+    covGeo = invB*M0*diag(ap.^2/12)*M0.'*invB.';
+    covDiff = invB*diag((0.36*c.source.wavelength./ap).^2)*invB.';
+    covBeam = 0.5*(covGeo+covGeo.'+covDiff+covDiff.');
+    rbSub(u) = sqrt(max(0,2*trace(covBeam)));
+    qC = par.q(u,:);
+    slackQ = max(0,min(qC-cone.lo,cone.hi-qC));
+    rowNorms = [norm(B0(1,:)),norm(B0(2,:))];
+    wMaxSub(u) = max(wMin,min(1.0,min(slackQ./max(rowNorms,1e-9))));
+end
+
+TgaSub = rp_fresnel(c.optics.nGlass,c.optics.nAir,par.q);
+etaSub = (baseCalm.coveredDirectPowerW/c.source.power)*TgaSub(:);
+meanCos = budgetRef.kappaCos*budgetRef.sZ;
+kappaSub = meanCos./szV(evalSub);
+scaleFactor = (etaSub.*kappaSub)/max(budgetRef.eta*budgetRef.kappaCos,realmin);   % nSub x 1
+
+% Build 2D normalized gain lookup over (w, sigma_b) at height z using rd_spot_model
+sbSub = max(2e-3,0.5*rbSub);
+sbMin = min(sbSub)*0.98;
+sbMax = max(sbSub)*1.02+1e-5;
+nSb = 7;
+sbKnots = linspace(sbMin,sbMax,nSb);
+
+wHi = min(0.60,max([wMaxSub(:);wRefZ*1.35;0.35]));
+nW = 17;
+wKnots = unique([linspace(wMin,wHi,nW-1),wRefZ]);
+nW = numel(wKnots);
+nd = numel(budgetRef.dNodes);
+
+% G_unit(d; w, sb) for reference eta*kappaCos; scale per x_0 by scaleFactor(u)
+GTable = zeros(nd,nW,nSb);
+bTmp = budgetRef;
+for isb = 1:nSb
+    bTmp.beamletSigmaM = sbKnots(isb);
+    for iw = 1:nW
+        GTable(:,iw,isb) = rd_spot_model(budgetRef.dNodes,'robust',wKnots(iw), ...
+            c.study.robustExponent,bTmp);
+    end
+end
+
+% Interpolate along sbKnots to each point u's exact beamletSigmaM sbSub(u)
+[~,idxWRef] = min(abs(wKnots-wRefZ));
+GFixedUnit = zeros(nd,nSub);      % nd x nSub at w = wRefZ
+GAllUnit = zeros(nd,nW,nSub);     % nd x nW x nSub
+for iw = 1:nW
+    slice = reshape(GTable(:,iw,:),nd,nSb);
+    Ginterp = interp1(sbKnots,slice.',sbSub,'pchip').';
+    GAllUnit(:,iw,:) = Ginterp;
+    if iw==idxWRef
+        GFixedUnit = Ginterp;
+    end
+end
+
+targetOP = c.rank.targets(2);
+fading = budgetRef.fading;
+dW = budgetRef.dWeights(:);
+tailMass = budgetRef.dTailMass;
+pF = budgetRef.pF;
+
+% Vectorized 26-step bisection for P_req(w_ref(z); x_0,z) across all nSub points
+loDBm = zeros(1,nSub);
+hiDBm = repmat(90,1,nSub);
+for it = 1:26
+    midDBm = 0.5*(loDBm+hiDBm);
+    PtScale = (10.^(midDBm/10)/1000).*scaleFactor.';   % 1 x nSub
+    opVal = batchOutage(GFixedUnit,PtScale,fading,dW,tailMass,pF);
+    reach = opVal<=targetOP;
+    hiDBm(reach) = midDBm(reach);
+    loDBm(~reach) = midDBm(~reach);
+end
+PreqFixedSub = hiDBm.';
+
+% Vectorized 26-step bisection for P_req(w*(x_0,z); x_0,z) minimizing over w <= wMaxSub(u)
+loDBm = zeros(1,nSub);
+hiDBm = repmat(90,1,nSub);
+feasibleW = bsxfun(@le,wKnots(:),wMaxSub(:).'+1e-9);   % nW x nSub
+feasibleW(1,:) = true;
+for it = 1:26
+    midDBm = 0.5*(loDBm+hiDBm);
+    PtScale = (10.^(midDBm/10)/1000).*scaleFactor.';   % 1 x nSub
+    bestOP = inf(1,nSub);
+    for iw = 1:nW
+        opW = batchOutage(reshape(GAllUnit(:,iw,:),nd,nSub),PtScale,fading,dW,tailMass,pF);
+        allow = feasibleW(iw,:);
+        bestOP(allow) = min(bestOP(allow),opW(allow));
+    end
+    reach = bestOP<=targetOP;
+    hiDBm(reach) = midDBm(reach);
+    loDBm(~reach) = midDBm(~reach);
+end
+PreqOptSub = min(PreqFixedSub,hiDBm.');
+
+PreqOptV(evalSub) = PreqOptSub;
+PreqFixedV(evalSub) = PreqFixedSub;
+void(sxV); void(syV);
+end
+
+function op = batchOutage(GUnit,PtScale,fading,dWeights,tailMass,pF)
+Pr = bsxfun(@times,GUnit,PtScale);
+if fading.deterministic
+    cdfMat = double(Pr<fading.threshold);
+else
+    logPr = log10(max(Pr,realmin));
+    logClamped = max(fading.logPower(1),min(fading.logPower(end),logPr));
+    cdfMat = ppval(fading.cdfPP,logClamped);
+    cdfMat(Pr<=0) = 1.0;
+    cdfMat = max(0,min(1,cdfMat));
+end
+inOp = dWeights.'*cdfMat+tailMass;
+op = pF+(1-pF)*inOp;
+end
+
 function [lo,hi,nCovered] = fastCoveredCone(c,g,centers,bound)
-% Vectorized 99.9% spot-covered tile filter + exact incoming tangential wavevectors.
 nw = c.optics.nWater;
 ng = c.optics.nGlass;
 depth = -g.sourceLocal(3);
@@ -289,7 +444,6 @@ Pw = 10^(hiDBm/10)/1000;
 end
 
 function dMax = noReaimToleranceM(sigma,Rspot,opTarget)
-% Solve 1 - ncx2cdf((Rspot/sigma)^2, 2, (d/sigma)^2) <= opTarget for d >= 0.
 b = (Rspot/max(sigma,1e-9))^2;
 miss0 = ncx2cdf(b,2,0,'upper');
 if miss0>=opTarget
@@ -328,4 +482,7 @@ s = norm(v);
 if s<1e-12, Q = eye(3); return; end
 K = [0 -v(3) v(2); v(3) 0 -v(1); -v(2) v(1) 0]/s;
 Q = eye(3)+sin(atan2(s,dot(a,b)))*K+(1-dot(a,b))*(K*K);
+end
+
+function void(~)
 end
