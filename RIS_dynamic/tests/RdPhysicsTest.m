@@ -1,5 +1,5 @@
 classdef RdPhysicsTest < matlab.unittest.TestCase
-    %RDPHYSICSTEST Fast physics, bookkeeping and v5 algorithm checks of RIS_dynamic (18 tests).
+    %RDPHYSICSTEST Fast physics, bookkeeping and v5 algorithm checks of RIS_dynamic (19 tests).
     %   r = runtests('tests/RdPhysicsTest.m'); table(r)
     properties
         c
@@ -307,6 +307,87 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
                 tc.verifyEqual(ppval(fading.berPP,logClamped),rRef.aber,'AbsTol',1e-12);
                 tc.verifyEqual(ppval(fading.cdfPP,logClamped),rRef.op,'AbsTol',1e-12);
             end
+        end
+
+        function effectiveJitterUsesFixedWorldRxPlaneUnderHeave(tc)
+            % Under +-1.5 m board heave at z = 10 m, the RX plane remains fixed at
+            % world height Z = Zc + z (not moving with pRis(3)), so at fixed
+            % underwater incidence and exit direction the attitude sensitivity
+            % scales linearly with z_eff = (Zc + z) - pRis(3) - thickness.
+            c = tc.c;
+            c.rx.coneAnchor = 'center';
+            z = 10;
+            g0 = calmRefBoard(c,z);
+            Z = g0.rxPlaneZ;
+            base0 = rd_active_tiles(c,g0);
+            q0 = rd_rx_direction(c,base0);
+            [target0,~] = rp_carrier_landing(c,g0,[0 0],q0);
+
+            % Keep underwater TX-to-board relative vector fixed (isolating RIS-to-RX lever)
+            gCrest = g0;
+            gCrest.pRis(3) = g0.pRis(3)+1.5;
+            gCrest.pTx(3) = g0.pTx(3)+1.5;
+            gCrest.rxPlaneZ = Z;
+            baseCrest = rd_active_tiles(c,gCrest);
+            [targetCrest,~] = rp_carrier_landing(c,gCrest,[0 0],q0);
+
+            gTrough = g0;
+            gTrough.pRis(3) = g0.pRis(3)-1.5;
+            gTrough.pTx(3) = g0.pTx(3)-1.5;
+            gTrough.rxPlaneZ = Z;
+            baseTrough = rd_active_tiles(c,gTrough);
+            [targetTrough,~] = rp_carrier_landing(c,gTrough,[0 0],q0);
+
+            lat = rd_delay('latency',c,'nominal');
+            cZeroBase = c;
+            cZeroBase.study.positionSigmaM = 0;
+            poseCov = diag([0 0 0 deg2rad(0.25)^2 deg2rad(0.25)^2 0]);
+
+            % 1) Identical incidence & exit direction q0: attitude lever scales linearly with z_eff
+            jit0 = rd_delay('jitter',cZeroBase,g0,base0,target0,z,lat,poseCov,zeros(6,6));
+            jitCrest = rd_delay('jitter',cZeroBase,gCrest,baseCrest,targetCrest,z,lat,poseCov,zeros(6,6));
+            jitTrough = rd_delay('jitter',cZeroBase,gTrough,baseTrough,targetTrough,z,lat,poseCov,zeros(6,6));
+
+            tc.verifyEqual(jit0.planeZ,Z,'AbsTol',1e-12);
+            tc.verifyEqual(jitCrest.planeZ,Z,'AbsTol',1e-12);
+            tc.verifyEqual(jitTrough.planeZ,Z,'AbsTol',1e-12);
+            tc.verifyEqual(jitTrough.zEffectiveM-jitCrest.zEffectiveM,3.0,'AbsTol',1e-12);
+            tc.verifyEqual(jitCrest.sigmaPredM/jit0.sigmaPredM, ...
+                jitCrest.zEffectiveM/jit0.zEffectiveM,'RelTol',2e-3);
+            tc.verifyEqual(jitTrough.sigmaPredM/jit0.sigmaPredM, ...
+                jitTrough.zEffectiveM/jit0.zEffectiveM,'RelTol',2e-3);
+
+            % 2) Realistic tracked seafloor TX + fixed world RX target0 on Z = Zc + 10:
+            %    verify J matches direct perturbation of RIS_dynamic's fixed-plane carrier landing
+            gTrack = g0;
+            gTrack.pRis(3) = g0.pRis(3)+1.2;
+            dTrack = (gTrack.pRis-g0.pTx)/norm(gTrack.pRis-g0.pTx);
+            v = cross(g0.dTx,dTrack); sv = norm(v);
+            K = [0 -v(3) v(2);v(3) 0 -v(1);-v(2) v(1) 0]/max(sv,1e-12);
+            gTrack.dTx = dTrack;
+            gTrack.RTx = (eye(3)+sin(atan2(sv,dot(g0.dTx,dTrack)))*K+(1-dot(g0.dTx,dTrack))*(K*K))*g0.RTx;
+            gTrack.sourceLocal = gTrack.RRis.'*(g0.pTx-gTrack.pRis);
+            gTrack.directionLocal = gTrack.RRis.'*dTrack;
+            gTrack.rxPlaneZ = Z;
+            baseTrack = rd_active_tiles(c,gTrack);
+            jitTrack = rd_delay('jitter',cZeroBase,gTrack,baseTrack,target0,z,lat,poseCov,zeros(6,6));
+            pSteer = rd_phase(c,gTrack,baseTrack,'steering',0,target0);
+            bFixed = pSteer.gradientOverK0(1,:);
+            epsRad = 1e-5;
+            Jslab = zeros(2,2);
+            for ax = 1:2
+                da = zeros(3,1); da(ax) = epsRad;
+                Rp = gTrack.RRis*RIS_rotation(da);
+                Rm = gTrack.RRis*RIS_rotation(-da);
+                gp = gTrack; gp.RRis = Rp; gp.directionLocal = Rp.'*dTrack;
+                gm = gTrack; gm.RRis = Rm; gm.directionLocal = Rm.'*dTrack;
+                qp = c.optics.nWater*gp.directionLocal(1:2).'+bFixed;
+                qm = c.optics.nWater*gm.directionLocal(1:2).'+bFixed;
+                xp = rp_carrier_landing(c,gp,[0 0],qp);
+                xm = rp_carrier_landing(c,gm,[0 0],qm);
+                Jslab(:,ax) = (xp(:)-xm(:))/(2*epsRad);
+            end
+            tc.verifyEqual(jitTrack.jacobian(:,4:5),Jslab,'RelTol',0.01);
         end
     end
 end

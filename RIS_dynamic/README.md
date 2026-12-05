@@ -53,7 +53,7 @@ RIS_dynamic/
 │   rd_cached / rd_cache_valid / rd_code_hash / rd_physical / rd_transport
 ├─ plots/                          画图模块（只读 ris_dynamic.mat）
 │   plot_ris_dynamic / rd_plot_options / rd_fig_*.m（Fig1–Fig9）
-├─ tests/RdPhysicsTest.m           18 项物理记账、严格因果防泄漏与 v5 算法单元测试
+├─ tests/RdPhysicsTest.m           19 项物理记账、严格因果防泄漏与 v5 算法单元测试
 └─ results/                        运行输出：ris_dynamic.mat、6 张 CSV 表、figures/、cache/
 ```
 
@@ -76,5 +76,5 @@ RIS_dynamic/
 
 ```matlab
 cd RIS_dynamic
-r = runtests('tests/RdPhysicsTest.m'); table(r)   % 18 项测试
+r = runtests('tests/RdPhysicsTest.m'); table(r)   % 19 项测试
 ```

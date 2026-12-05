@@ -208,11 +208,24 @@ cd.geometry.incidenceDeg = acosd(max(-1,min(1,dTx(3))));
 cd.geometry.azimuthDeg = atan2d(dTx(2),dTx(1));
 pSteer = rd_phase(c,gDesign,base,'steering',0,target);
 bCentroid = pSteer.gradientOverK0(1,:).';
-[J,~] = rdl_jacobian(cd,gDesign.RRis,gDesign.pRis,z,bCentroid);
+if isfield(gDesign,'rxPlaneZ') && ~isempty(gDesign.rxPlaneZ)
+    rxPlaneZ = gDesign.rxPlaneZ;
+else
+    g0 = wris_reference(c);
+    Zc = g0.pRis(3)+c.ris.thickness*c.optics.screenFraction;
+    rxPlaneZ = Zc+z;
+end
+% Fixed world-frame RX plane Z = Zc + z: pass z_eff so rdl_jacobian's
+% Z = p(3) + topOffsetM + z_eff lands on the exact fixed plane rxPlaneZ.
+zEff = rxPlaneZ-gDesign.pRis(3)-c.ris.thickness;
+assert(zEff>0,'rd:RxBelowBoard', ...
+    'Fixed RX plane Z = %.3f m is not above board top %.3f m.',rxPlaneZ,gDesign.pRis(3)+c.ris.thickness);
+[J,~,jInfo] = rdl_jacobian(cd,gDesign.RRis,gDesign.pRis,zEff,bCentroid);
 rj = rdl_effective_jitter(cd,J,poseCov,rateCov,lat.holdS);
 svDeg = svd(J(:,4:6))*deg2rad(1);
 
-jit = struct('jacobian',J,'attitudeSensitivityCmPerDeg',100*svDeg(:).', ...
+jit = struct('jacobian',J,'planeZ',jInfo.planeZ,'zEffectiveM',zEff, ...
+    'attitudeSensitivityCmPerDeg',100*svDeg(:).', ...
     'sigmaBaseM',c.study.positionSigmaM, ...
     'sigmaPredM',sqrt(max(0,0.5*rj.parts.prediction)), ...
     'sigmaDriftM',sqrt(max(0,0.5*rj.parts.drift)), ...
