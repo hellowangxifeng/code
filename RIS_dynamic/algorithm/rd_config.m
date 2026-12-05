@@ -36,9 +36,9 @@ c.array.spotCoverage = 0.999;           % retain minimal tiles covering 99.9% of
 %% Sea: directional Neumann sea driving 6-DOF board motion (100 Hz step for causal delay)
 c.sea.windsMps = [3 9 12];              % RIS_float range: 3-25 m/s
 c.sea.windDirectionDeg = 50;
-c.sea.freezeTimeS = 15;                 % optical evaluation instant inside motion record (s)
+c.sea.freezeTimeS = 55;                 % optical evaluation instant inside 60 s motion record (s)
 c.ris.windAngleDeg = c.sea.windDirectionDeg;
-c.ris.duration = 20; c.ris.dt = 0.01; c.ris.startTime = 25; c.ris.seed = 600;
+c.ris.duration = 60; c.ris.dt = 0.01; c.ris.startTime = 25; c.ris.seed = 600;
 
 %% Phase-modulation latency & pose prediction via RIS_delay (Requirement 3)
 % Hardware latency budget in rdl_config: T_acq 5-10 ms, T_cmp 1-5 ms, T_com 1-5 ms, LC t_r 10-60 ms
@@ -110,7 +110,6 @@ if strcmp(profile,'smoke')
     c.scene.distancesM = [10 30];
     c.sea.windsMps = 3;
     c.main.windMps = 3;
-    c.ris.duration = 18;
     c.design.anchorPowersDBm = [30 48];
     c.design.mergeToleranceM = 0.020;
     c.service.gridBins = 41;

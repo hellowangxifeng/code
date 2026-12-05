@@ -6,7 +6,7 @@
 
 1. **99.9% 入射光斑覆盖单元动态截取**（`rd_active_tiles`，配置项 `c.array.spotCoverage = 0.999`）：从 40×40 = 1600 个物理单元中动态筛选覆盖 99.9% 入射弹道功率的最小单元集合（约 226–247 个单元），外围暗单元置零梯度，省去约 85% 的分层射线反解与复光场子光束传播开销，并在 `designs.csv` 中同时记录预测位姿覆盖率与真实位姿覆盖率。
 2. **由链路预算前置参数直接求解最优调相**（`rd_link_budget` → `rd_spot_model` → `rd_optimal_width` → `rd_design_direct`）：根据信噪比裕量、截断 PCHIP 湍流衰落查找表、子光束展宽与等效抖动直接算出连续最优光斑宽度 $w^\ast(P_t)$ 并闭式生成量化 LC 相位（单次 `rd_phase` 约 1.9–2.9 ms），经无漂移中位点聚类取代原有的 19 候选网格枚举。
-3. **接入 `/RIS_delay` 的严格因果位姿预测与等效抖动**（`rd_delay` 调用 `rdl_*`、`rd_apply_program`）：采样步长 `c.ris.dt = 0.01 s`，严格截断 `m.t <= t_meas` 历史数据，拆分独立的方法选择窗口与样本外协方差估计窗口；将预测位姿生成的 LC 指令加载到真实到达位姿时同步平移单元参考常相位，并将残差与窗口漂移折算为接收平面等效抖动 $\Sigma_{\mathrm{eff}}$。
+3. **接入 `/RIS_delay` 的严格因果位姿预测与等效抖动**（`rd_delay` 调用 `rdl_*`、`rd_apply_program`）：60 s 运动记录（`c.ris.duration = 60`、`c.sea.freezeTimeS = 55`、`c.ris.dt = 0.01 s`），严格截断 `m.t <= t_meas` 历史数据，在前后各约 23.4 s 的独立窗口上以 0.25 s / 0.20 s 稀疏步长完成方法选择与样本外协方差估计；预测位姿加载到真实位姿时同步平移单元参考常相位，并按固定世界接收平面高度 $z_{\mathrm{eff}}$ 折算等效抖动 $\Sigma_{\mathrm{eff}}$。
 4. **逐高度精确求解的 RX 适用范围**（`rd_service_region`）：在每个接收高度 $z$ 上精确数值求解自适应最优功率与固定宽度惩罚 $\Delta P_{\mathrm{fixed-}w}\le0.5\ \mathrm{dB}$、位置损耗 $\Delta P_{\mathrm{loc}}\le3.0\ \mathrm{dB}$ 及动态海况可用率 $\Omega_{0.99}/\Omega_{0.95}$。
 
 ## 运行

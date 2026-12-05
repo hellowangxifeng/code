@@ -40,11 +40,11 @@ if isfield(c,'delay')
         cd.predict.method = lower(c.delay.predictor);
     end
 end
-% Fit windows sized for a 15 s causal prefix while preserving >= 9 s of backtest span
-cd.predict.arWindowS = 4.0;
-cd.predict.harmonicWindowS = 6.0;
-cd.predict.harmonicBandHz = [0.08 1.25];
-cd.predict.harmonicCount = 16;
+% Fit windows sized for a 60 s record (55 s causal prefix); shortened automatically for brief records
+cd.predict.arWindowS = 6.0;
+cd.predict.harmonicWindowS = 12.0;
+cd.predict.harmonicBandHz = [0.05 1.25];
+cd.predict.harmonicCount = 20;
 cd.predict.ridge = 1e-3;
 cd.predict.autoCandidates = {'cv','ca','ar','harmonic'};
 cd.geometry.incidenceDeg = c.scene.incidenceDeg;
@@ -94,7 +94,8 @@ if horizonS<=1e-9 || strcmp(method,'ideal')
         'p',truthEval.p(:),'R',truthEval.R,'trueP',truthEval.p(:),'trueR',truthEval.R, ...
         'posErrorM',0,'angleErrorDeg',0,'errorVec6',zeros(6,1));
     stats = struct('poseCov',zeros(6,6),'rateCov',rateCov,'rmsPosM',0, ...
-        'rmsAngleDeg',0,'selectedMethod','ideal','selectionSamples',0,'covSamples',0);
+        'rmsAngleDeg',0,'selectedMethod','ideal','selectionSamples',0,'covSamples',0, ...
+        'covSpanS',0,'valStrideS',0);
     return
 end
 
@@ -112,14 +113,27 @@ rateCov = causalRateCovariance(mCausal);
 % Split [tMinFit, mCausal.t(end) - h] into DISJOINT selection vs covariance windows:
 %   Window 1 (earlier half): rank candidates if method == 'auto'
 %   Window 2 (later half, strictly after Window 1 + h): estimate out-of-sample 6x6 poseCov
-tMinFit = mCausal.t(1)+max(cd.predict.arWindowS,4.0);
+% On 60 s records (t* = 55 s), stride 0.20-0.25 s across ~23 s per half covers multiple
+% wave periods with reduced temporal autocorrelation; brief synthetic records fall back cleanly.
+spanS = mCausal.t(end)-mCausal.t(1);
+if spanS<25
+    cd.predict.arWindowS = min(cd.predict.arWindowS,4.0);
+    cd.predict.harmonicWindowS = min(cd.predict.harmonicWindowS,6.0);
+    tMinFit = mCausal.t(1)+max(cd.predict.arWindowS,4.0);
+    selStride = 0.08;
+    valStride = 0.05;
+else
+    tMinFit = mCausal.t(1)+max(cd.predict.arWindowS,8.0);
+    selStride = 0.25;
+    valStride = 0.20;
+end
 tMaxCut = mCausal.t(end)-horizonS-1e-9;
 assert(tMaxCut>tMinFit+1.0,'rd:BacktestSpan','Causal record too short for split validation.');
 
 if strcmp(method,'auto')
     tSplit = 0.5*(tMinFit+tMaxCut);
-    selCuts = tMinFit:0.08:(tSplit-horizonS);
-    valCuts = (tSplit+horizonS):0.05:tMaxCut;
+    selCuts = tMinFit:selStride:(tSplit-horizonS);
+    valCuts = (tSplit+horizonS):valStride:tMaxCut;
     if numel(selCuts)<10 || numel(valCuts)<20
         selCuts = linspace(tMinFit,tSplit-horizonS,max(12,numel(selCuts)));
         valCuts = linspace(tSplit+horizonS,tMaxCut,max(30,numel(valCuts)));
@@ -138,7 +152,7 @@ if strcmp(method,'auto')
     nSel = numel(selCuts);
 else
     selectedMethod = method;
-    valCuts = tMinFit:0.05:tMaxCut;
+    valCuts = tMinFit:valStride:tMaxCut;
     nSel = 0;
 end
 
@@ -158,7 +172,8 @@ pred = struct('method',method,'selectedMethod',selectedMethod,'evalTimeS',evalTi
     'angleErrorDeg',rad2deg(norm(dRot)),'errorVec6',[dP;dRot]);
 stats = struct('poseCov',poseCov,'rateCov',rateCov,'rmsPosM',rmsPos, ...
     'rmsAngleDeg',rmsAng,'selectedMethod',selectedMethod, ...
-    'selectionSamples',nSel,'covSamples',nVal);
+    'selectionSamples',nSel,'covSamples',nVal, ...
+    'covSpanS',valCuts(end)-valCuts(1),'valStrideS',valStride);
 end
 
 function [errs,rmsPosM,rmsAngleDeg] = evaluateWindowErrors(cd,meas,mCausal,cutTimes,horizonS,method)
