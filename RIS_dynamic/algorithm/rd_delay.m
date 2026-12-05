@@ -124,7 +124,7 @@ if strcmp(method,'auto')
         selCuts = linspace(tMinFit,tSplit-horizonS,max(12,numel(selCuts)));
         valCuts = linspace(tSplit+horizonS,tMaxCut,max(30,numel(valCuts)));
     end
-    candidates = {'hold','cv','ca','ar','harmonic'};
+    candidates = cd.predict.autoCandidates;
     bestScore = Inf;
     selectedMethod = 'ar';
     for ic = 1:numel(candidates)
@@ -303,7 +303,6 @@ if rHi>targetRisk, dBm = Inf; return; end
 for it = 1:26
     mid = 0.5*(lo+hi);
     sol = rd_optimal_width(c,budget,family,metric,10^(mid/10)/1000);
-    r = solHi.predictedOP(1); %#ok<NASGU>
     r = sol.predictedOP(1);
     if strcmp(metric,'aber'), r = sol.predictedABER(1); end
     if r<=targetRisk, hi = mid; else, lo = mid; end
