@@ -6,11 +6,16 @@ iwMain = find(winds==o.mainWindMps,1);
 if isempty(iwMain), iwMain = 1; end
 Dm = D(D.windMps==winds(iwMain),:);
 
-predictors = ["hold","cv","ca","ar","harmonic","auto"];
-labels = {'Hold (no pred.)','Linear CV','Quadratic CA','AR(8)','Harmonic','Auto'};
-colors = [0.45 0.45 0.45; 0.05 0.35 0.72; 0.90 0.58 0.04; ...
-    0.58 0.22 0.72; 0.12 0.65 0.68; 0.10 0.56 0.25];
-markers = {'s','^','v','d','>','o'};
+allPredictors = ["hold","cv","ca","ar","vff_ar","harmonic","auto"];
+allLabels = {'Hold (no pred.)','Linear CV','Quadratic CA','AR(8)','VFF-RLS-AR','Harmonic','Auto'};
+allColors = [0.45 0.45 0.45; 0.05 0.35 0.72; 0.90 0.58 0.04; ...
+    0.58 0.22 0.72; 0.85 0.20 0.28; 0.12 0.65 0.68; 0.10 0.56 0.25];
+allMarkers = {'s','^','v','d','p','>','o'};
+present = ismember(allPredictors,unique(Dm.predictor));
+predictors = allPredictors(present);
+labels = allLabels(present);
+colors = allColors(present,:);
+markers = allMarkers(present);
 profiles = ["min","nominal","max"];
 
 [fig,layout] = rd_fig_new(1,2,o,3.1,2.6);
@@ -50,6 +55,6 @@ for panel = 1:2
         rd_fig_tag(ax,sprintf('z = %g m, U = %g m/s',o.mainDistanceM,winds(iwMain)),o,'northwest');
     end
 end
-rd_fig_legend(layout,h,labels,o,6);
+rd_fig_legend(layout,h,labels,o,min(numel(predictors),4));
 files = rd_fig_save(fig,'fig9_delay_prediction',o);
 end

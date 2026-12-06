@@ -43,10 +43,14 @@ c.ris.duration = 60; c.ris.dt = 0.01; c.ris.startTime = 25; c.ris.seed = 600;
 %% Phase-modulation latency & pose prediction via RIS_delay (Requirement 3)
 % Hardware latency budget in rdl_config: T_acq 5-10 ms, T_cmp 1-5 ms, T_com 1-5 ms, LC t_r 10-60 ms
 c.delay.profile = 'nominal';            % 'ideal' (0 ms) | 'min' (15.2 ms) | 'nominal' (42.0 ms) | 'max' (68.9 ms)
-c.delay.predictor = 'auto';             % 'ideal' | 'hold' | 'cv' | 'ca' | 'ar' | 'harmonic' | 'auto'
+c.delay.predictor = 'auto';             % 'ideal' | 'hold' | 'cv' | 'ca' | 'ar' | 'vff_ar' | 'harmonic' | 'auto'
 c.delay.sensorRateHz = 200;             % IMU/GNSS sampling rate passed to rdl_sensor
 c.delay.sensorPosStdM = 0.005;          % per-axis position noise (m), matching rdl_config
 c.delay.sensorAngleStdDeg = 0.05;       % per-axis attitude noise (deg), matching rdl_config
+c.delay.useSafetyValve = true;          % innovation-driven transient Sigma_eff safety valve
+c.delay.valveGateRatio = 1.5;           % activate valve when recent spot innovation > 1.5x baseline
+c.delay.valveGain = 1.0;                % inflation gain on excess innovation covariance
+c.delay.valveEwmaAlpha = 0.35;          % EWMA smoothing weight for recent causal errors
 
 %% Receiver & global service-region grid (Requirement 2)
 c.rx.placement = 'frozen';              % 'frozen' or 'calm'

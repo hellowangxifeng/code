@@ -13,6 +13,8 @@ function pred = rdl_predict(c,hist,tTarget,method)
 %     'hold'      x(t+h) = x(t)                         (no prediction)
 %     'cv','ca'   least-squares polynomial (deg 1 / 2) over c.predict.polyWindowS
 %     'ar'        AR(p) per component on a uniform grid (c.predict.ar*)
+%     'vff_ar'    variable-forgetting-factor RLS AR(p) with intercept (fast
+%                 transient / rogue-wave tracking without stale-mean drag)
 %     'harmonic'  ridge fit of a frequency bank in c.predict.harmonicBandHz
 %                 (sea-wave motion is a sum of harmonics) + linear trend
 %     'auto'      the candidate of c.predict.autoCandidates with the smallest
@@ -60,6 +62,8 @@ switch method
         x = (h.^(0:degree)*coef).';
     case 'ar'
         x = arPredict(o,t,X,h);
+    case 'vff_ar'
+        x = vffArPredict(o,t,X,h);
     case 'harmonic'
         x = harmonicPredict(o,t,X,h);
     otherwise
@@ -102,6 +106,105 @@ for j = 1:6
     end
     frac = steps-(n-1);
     x(j) = values(n)+(values(n+1)-values(n))*frac+mu;
+end
+end
+
+function x = vffArPredict(o,t,X,h)
+% Adaptive variable-forgetting-factor ridge AR(p) on a uniform resampled grid.
+% Uses a causal two-stage scheme:
+%   1. Fit stationary ridge AR(p) over the window and compare recent causal
+%      one-step innovation energy (last vffRecentS) against the earlier baseline.
+%   2. Map excess innovation ratio smoothly to an exponential forgetting factor
+%      lambda in [vffLambdaMin, vffLambdaMax], re-centering with the weighted
+%      mean and solving the weighted ridge normal equations in closed form.
+% In stationary seas lambda stays near vffLambdaMax (~5 s memory, matching AR);
+% during a sudden/rogue wave lambda drops toward vffLambdaMin (~0.22 s memory)
+% to shed stale pre-transient mean and dynamics without RLS covariance blowup.
+dt = o.arStepS;
+p = o.arOrder;
+span = min(o.arWindowS,t(end)-t(1));
+K = floor(span/dt)+1;
+tu = t(end)-(K-1:-1:0)*dt;
+Y = interp1(t.',X.',tu.','linear','extrap');        % K x 6
+x = zeros(6,1);
+steps = max(h,0)/dt;
+n = ceil(steps);
+
+lamMax = 0.998;
+lamMin = 0.975;
+recentS = 0.35;
+sens = 2.5;
+if isfield(o,'vffLambdaMax'), lamMax = o.vffLambdaMax; end
+if isfield(o,'vffLambdaMin'), lamMin = o.vffLambdaMin; end
+if isfield(o,'vffRecentS'), recentS = o.vffRecentS; end
+if isfield(o,'vffSensitivity'), sens = o.vffSensitivity; end
+
+M = K-p;
+nRec = max(p+2,min(round(recentS/dt),floor(0.35*M)));
+
+for j = 1:6
+    y = Y(:,j);
+    if K<=2*p+2 || n==0
+        x(j) = y(end);
+        continue
+    end
+    % Stage 1: causal baseline AR(p) residual monitor
+    mu0 = mean(y);
+    yc0 = y-mu0;
+    A0 = zeros(M,p);
+    for kk = 1:p
+        A0(:,kk) = yc0(p+1-kk:K-kk);
+    end
+    b0 = yc0(p+1:K);
+    G0 = A0.'*A0;
+    coef0 = (G0+o.ridge*max(trace(G0)/p,1e-12)*eye(p))\(A0.'*b0);
+    res = b0-A0*coef0;
+    resBase = res(1:M-nRec);
+    resRec = res(M-nRec+1:M);
+    innovRatio = mean(resRec.^2)/max(mean(resBase.^2),1e-12);
+    % Also monitor sudden local slope/curvature energy jump vs earlier baseline
+    dy = diff(y);
+    dRec = dy(max(1,end-nRec+1):end);
+    dBase = dy(1:max(1,end-nRec));
+    slopeRatio = mean(dRec.^2)/max(mean(dBase.^2),1e-12);
+    burstRatio = max(innovRatio,slopeRatio);
+
+    drop = tanh(max(0,burstRatio-1.5)/sens);
+    lam = max(lamMin,lamMax-(lamMax-lamMin)*drop);
+
+    % Stage 2: exponentially weighted ridge AR(p) with weighted local mean
+    w = lam.^((M-1:-1:0).');
+    w = w/sum(w);
+    muW = sum(w.*y(p+1:K));
+    yw = y-muW;
+    Aw = zeros(M,p);
+    for kk = 1:p
+        Aw(:,kk) = yw(p+1-kk:K-kk);
+    end
+    bw = yw(p+1:K);
+    AwW = Aw.*w;
+    Gw = Aw.'*AwW;
+    coef = (Gw+o.ridge*max(trace(Gw)/p,1e-12)*eye(p))\(AwW.'*bw);
+
+    % Safeguard only against genuine unstable blowup (keep unit-circle wave poles intact)
+    C = diag(ones(p-1,1),-1);
+    C(1,:) = coef.';
+    rho = max(abs(eig(C)));
+    if rho>1.03
+        scale = 1.03/rho;
+        coef = coef.*(scale.^(1:p).');
+    end
+
+    past = flipud(yw(end-p+1:end));
+    values = zeros(n+1,1);
+    values(1) = yw(end);
+    for k = 1:n
+        next = coef.'*past;
+        past = [next;past(1:end-1)];
+        values(k+1) = next;
+    end
+    frac = steps-(n-1);
+    x(j) = values(n)+(values(n+1)-values(n))*frac+muW;
 end
 end
 

@@ -22,12 +22,17 @@ samples = rp_link_samples(c);
 origin = [gTrue.pRis(1:2).',gTrue.pRis(3)+c.ris.thickness];
 rx = rd_receiver(c,origin,target,Z,samples);
 
+innovCov = [];
+if isfield(c,'delay') && isfield(c.delay,'useSafetyValve') && c.delay.useSafetyValve && ...
+        isfield(s.predStats,'recentInnovCov')
+    innovCov = s.predStats.recentInnovCov;
+end
 jit = rd_delay('jitter',c,gDesign,s.designBase,target,z,s.latency, ...
-    s.predStats.poseCov,s.predStats.rateCov);
+    s.predStats.poseCov,s.predStats.rateCov,innovCov);
 fprintf(['[condition] U = %g m/s, z = %g m: RX (%.2f, %.2f, %.2f) m, ' ...
-    'sigma_eff = %.2f cm (base %.1f + pred %.2f + drift %.2f cm)\n'], ...
+    'sigma_eff = %.2f cm (base %.1f + pred %.2f + drift %.2f + valve %.2f cm)\n'], ...
     s.wind,z,target(1),target(2),Z,100*jit.sigmaIsoM, ...
-    100*jit.sigmaBaseM,100*jit.sigmaPredM,100*jit.sigmaDriftM);
+    100*jit.sigmaBaseM,100*jit.sigmaPredM,100*jit.sigmaDriftM,100*jit.sigmaValveM);
 
 land = rd_to_plane(s.air,Z);
 edges = @(x0) x0+linspace(-c.maps.halfWidthM,c.maps.halfWidthM,c.maps.bins+1);

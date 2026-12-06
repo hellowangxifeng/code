@@ -234,7 +234,7 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
             for k = find(future)
                 m2.rotationMatrix(:,:,k) = RIS_rotation([1.2;-0.9;0.7]);
             end
-            for method = {'hold','cv','ca','ar','harmonic','auto'}
+            for method = {'hold','cv','ca','ar','vff_ar','harmonic','auto'}
                 [p1,s1] = rd_delay('predict',c,m1,tEval,'nominal',method{1});
                 [p2,s2] = rd_delay('predict',c,m2,tEval,'nominal',method{1});
                 tc.verifyEqual(p2.p,p1.p,'AbsTol',0);
@@ -242,6 +242,7 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
                 tc.verifyEqual(p2.selectedMethod,p1.selectedMethod);
                 tc.verifyEqual(s2.poseCov,s1.poseCov,'AbsTol',0);
                 tc.verifyEqual(s2.rateCov,s1.rateCov,'AbsTol',0);
+                tc.verifyEqual(s2.recentInnovCov,s1.recentInnovCov,'AbsTol',0);
             end
         end
 
@@ -388,6 +389,49 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
                 Jslab(:,ax) = (xp(:)-xm(:))/(2*epsRad);
             end
             tc.verifyEqual(jitTrack.jacobian(:,4:5),Jslab,'RelTol',0.01);
+        end
+
+        function innovationSafetyValveBroadensSpotOnTransient(tc)
+            c = tc.c;
+            c.rx.coneAnchor = 'center';
+            g = calmRefBoard(c,30);
+            base = rd_active_tiles(c,g);
+            q0 = rd_rx_direction(c,base);
+            [target,~] = rp_carrier_landing(c,g,[0 0],q0);
+            lat = rd_delay('latency',c,'nominal');
+            poseCov = diag([1e-4 1e-4 1e-4 deg2rad(0.12)^2 deg2rad(0.12)^2 deg2rad(0.05)^2]);
+
+            jitQuiet = rd_delay('jitter',c,g,base,target,30,lat,poseCov,zeros(6),poseCov);
+            jitBurst = rd_delay('jitter',c,g,base,target,30,lat,poseCov,zeros(6),12*poseCov);
+            tc.verifyFalse(jitQuiet.valve.active);
+            tc.verifyTrue(jitBurst.valve.active);
+            tc.verifyGreaterThan(jitBurst.sigmaIsoM,jitQuiet.sigmaIsoM);
+
+            bQuiet = rd_link_budget(c,g,base,target,[],jitQuiet.covEff,'weak','weak');
+            bBurst = rd_link_budget(c,g,base,target,[],jitBurst.covEff,'weak','weak');
+            Pt = 10^(48/10)/1000;
+            wQuiet = rd_optimal_width(c,bQuiet,'robust','op',Pt);
+            wBurst = rd_optimal_width(c,bBurst,'robust','op',Pt);
+            tc.verifyGreaterThan(wBurst.widthM,wQuiet.widthM);
+        end
+
+        function onedriveMotionAdapterLoadsCleanlyAndPredicts(tc)
+            c = tc.c;
+            odCsv = fullfile(c.paths.root,'date_set','OneDrive','LCS_DesignPretension', ...
+                'IrregularWaves','Operative','Data','095_IW_OP_01.csv');
+            tc.assumeTrue(isfile(odCsv),'OneDrive CSV not present on this machine.');
+            m = rd_motion_onedrive(odCsv,struct('timeRangeS',[20 55]));
+            tc.verifyEqual(m.source,'onedrive');
+            tc.verifyTrue(all(isfinite(m.bottomCenter),'all'));
+            tc.verifyTrue(all(isfinite(m.rotationMatrix),'all'));
+            tc.verifyLessThan(norm(m.rotationMatrix(:,:,100).'*m.rotationMatrix(:,:,100)-eye(3),'fro'),1e-12);
+            tc.verifyTrue(m.meta.waveProbesIgnored);
+
+            % Strictly causal prediction on real tank motion beats hold
+            tEval = m.t(end)-0.2;
+            [~,stHold] = rd_delay('predict',c,m,tEval,'nominal','hold');
+            [~,stVff]  = rd_delay('predict',c,m,tEval,'nominal','vff_ar');
+            tc.verifyLessThan(stVff.rmsAngleDeg,0.6*stHold.rmsAngleDeg);
         end
     end
 end

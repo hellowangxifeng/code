@@ -23,19 +23,28 @@ c.sensor.angleNoiseDeg  = 0.05;        % per-axis attitude noise (1 sigma)
 c.sensor.positionNoiseM = 0.005;       % per-axis position noise (1 sigma)
 
 %% Pose predictor (rdl_predict)
-c.predict.method          = 'auto';    % 'hold','cv','ca','ar','harmonic','auto'
+c.predict.method          = 'auto';    % 'hold','cv','ca','ar','vff_ar','harmonic','auto'
 c.predict.polyWindowS     = 0.10;      % fit window of the 'cv' / 'ca' polynomial
 c.predict.arOrder         = 8;         % AR order per pose component
 c.predict.arWindowS       = 6;         % AR fit window (s)
 c.predict.arStepS         = 0.01;      % AR resampling step (s)
 c.predict.ridge           = 1e-6;      % relative ridge of the least-squares fits
+c.predict.vffLambdaMax    = 0.998;     % stationary forgetting factor of 'vff_ar' (~5 s memory)
+c.predict.vffLambdaMin    = 0.975;     % fast-forgetting floor during sudden/rogue waves (~0.40 s)
+c.predict.vffRecentS      = 0.35;      % recent causal window (s) monitored for innovation burst
+c.predict.vffSensitivity  = 2.5;       % innovation-ratio scale for forgetting-factor drop
 c.predict.harmonicBandHz  = [0.05 1.0];% frequency band of the harmonic bank
 c.predict.harmonicCount   = 24;        % number of harmonic frequencies
 c.predict.harmonicWindowS = 20;        % harmonic fit window (s)
-c.predict.autoCandidates  = {'cv','ca','ar'};
+c.predict.autoCandidates  = {'cv','ca','ar','vff_ar'};
 c.predict.autoWindowS     = 10;        % recent history used to rank candidates
 c.predict.autoTests       = 8;         % back-tests per candidate inside that window
 c.predict.leverM          = 30;        % angle error x lever + position error = spot error (m)
+
+%% Innovation-driven effective-jitter safety valve (rdl_effective_jitter)
+c.safetyValve.gateRatio   = 1.5;       % activate when recent spot innovation > gateRatio * steady pred
+c.safetyValve.gain        = 1.0;       % inflation gain applied to excess innovation covariance
+c.safetyValve.ewmaAlpha   = 0.35;      % EWMA smoothing weight for online recent innovation covariance
 
 %% Back-test on a motion record (rdl_backtest)
 c.backtest.startS  = 8;                % first prediction instant (needs history)

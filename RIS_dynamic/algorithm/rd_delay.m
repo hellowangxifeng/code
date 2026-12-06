@@ -2,7 +2,7 @@ function varargout = rd_delay(action,varargin)
 %RD_DELAY Strictly causal bridge from RIS_dynamic to RIS_delay (rdl_*).
 %   lat = rd_delay('latency',c,profile)
 %   [pred,stats] = rd_delay('predict',c,m,evalTimeS,profile,method)
-%   jit = rd_delay('jitter',c,gDesign,base,target,z,lat,poseCov,rateCov)
+%   jit = rd_delay('jitter',c,gDesign,base,target,z,lat,poseCov,rateCov,innovCov)
 %   tbl = rd_delay('summary',c)
 %
 %   All latency, pose-prediction, Jacobian and effective-jitter calculations
@@ -46,7 +46,12 @@ cd.predict.harmonicWindowS = 12.0;
 cd.predict.harmonicBandHz = [0.05 1.25];
 cd.predict.harmonicCount = 20;
 cd.predict.ridge = 1e-3;
-cd.predict.autoCandidates = {'cv','ca','ar','harmonic'};
+cd.predict.autoCandidates = {'cv','ca','ar','vff_ar','harmonic'};
+if isfield(c,'delay')
+    if isfield(c.delay,'valveGateRatio'), cd.safetyValve.gateRatio = c.delay.valveGateRatio; end
+    if isfield(c.delay,'valveGain'), cd.safetyValve.gain = c.delay.valveGain; end
+    if isfield(c.delay,'valveEwmaAlpha'), cd.safetyValve.ewmaAlpha = c.delay.valveEwmaAlpha; end
+end
 cd.geometry.incidenceDeg = c.scene.incidenceDeg;
 cd.geometry.azimuthDeg = c.reachability.incidenceAzimuthDeg;
 cd.geometry.topOffsetM = c.ris.thickness;
@@ -93,9 +98,9 @@ if horizonS<=1e-9 || strcmp(method,'ideal')
         'measTimeS',evalTimeS,'sampleTimeS',evalTimeS,'horizonS',0, ...
         'p',truthEval.p(:),'R',truthEval.R,'trueP',truthEval.p(:),'trueR',truthEval.R, ...
         'posErrorM',0,'angleErrorDeg',0,'errorVec6',zeros(6,1));
-    stats = struct('poseCov',zeros(6,6),'rateCov',rateCov,'rmsPosM',0, ...
-        'rmsAngleDeg',0,'selectedMethod','ideal','selectionSamples',0,'covSamples',0, ...
-        'covSpanS',0,'valStrideS',0);
+    stats = struct('poseCov',zeros(6,6),'rateCov',rateCov,'recentInnovCov',zeros(6,6), ...
+        'rmsPosM',0,'rmsAngleDeg',0,'selectedMethod','ideal','selectionSamples',0, ...
+        'covSamples',0,'covSpanS',0,'valStrideS',0);
     return
 end
 
@@ -159,6 +164,7 @@ end
 [errsVal,rmsPos,rmsAng] = evaluateWindowErrors(cd,meas,mCausal,valCuts,horizonS,selectedMethod);
 nVal = size(errsVal,2);
 poseCov = (errsVal*errsVal.')/max(1,nVal);
+recentInnovCov = ewmaInnovationCov(errsVal,cd.safetyValve.ewmaAlpha);
 
 % Predict evalTimeS from all available causal sensor samples (meas.t(end) <= tMeas)
 outPred = rdl_predict(cd,meas,evalTimeS,selectedMethod);
@@ -170,8 +176,8 @@ pred = struct('method',method,'selectedMethod',selectedMethod,'evalTimeS',evalTi
     'nominalHorizonS',horizonS,'p',outPred.p(:),'R',outPred.R, ...
     'trueP',truthEval.p(:),'trueR',truthEval.R,'posErrorM',norm(dP), ...
     'angleErrorDeg',rad2deg(norm(dRot)),'errorVec6',[dP;dRot]);
-stats = struct('poseCov',poseCov,'rateCov',rateCov,'rmsPosM',rmsPos, ...
-    'rmsAngleDeg',rmsAng,'selectedMethod',selectedMethod, ...
+stats = struct('poseCov',poseCov,'rateCov',rateCov,'recentInnovCov',recentInnovCov, ...
+    'rmsPosM',rmsPos,'rmsAngleDeg',rmsAng,'selectedMethod',selectedMethod, ...
     'selectionSamples',nSel,'covSamples',nVal, ...
     'covSpanS',valCuts(end)-valCuts(1),'valStrideS',valStride);
 end
@@ -215,7 +221,23 @@ vc = vel-mean(vel,2);
 rateCov = (vc*vc.')/max(1,nt-2);
 end
 
-function jit = effectiveJitter(c,gDesign,base,target,z,lat,poseCov,rateCov)
+function S = ewmaInnovationCov(errs,alpha)
+% Strictly causal exponentially weighted covariance of recent validation residuals.
+n = size(errs,2);
+if n==0
+    S = zeros(6,6);
+    return
+end
+if nargin<2 || isempty(alpha), alpha = 0.35; end
+S = errs(:,1)*errs(:,1).';
+for k = 2:n
+    S = (1-alpha)*S+alpha*(errs(:,k)*errs(:,k).');
+end
+S = 0.5*(S+S.');
+end
+
+function jit = effectiveJitter(c,gDesign,base,target,z,lat,poseCov,rateCov,innovCov)
+if nargin<9, innovCov = []; end
 cd = makeDelayConfig(c);
 % Align rdl_jacobian's incident TX ray with the actual tracked TX direction gDesign.dTx
 dTx = gDesign.dTx(:);
@@ -236,7 +258,7 @@ zEff = rxPlaneZ-gDesign.pRis(3)-c.ris.thickness;
 assert(zEff>0,'rd:RxBelowBoard', ...
     'Fixed RX plane Z = %.3f m is not above board top %.3f m.',rxPlaneZ,gDesign.pRis(3)+c.ris.thickness);
 [J,~,jInfo] = rdl_jacobian(cd,gDesign.RRis,gDesign.pRis,zEff,bCentroid);
-rj = rdl_effective_jitter(cd,J,poseCov,rateCov,lat.holdS);
+rj = rdl_effective_jitter(cd,J,poseCov,rateCov,lat.holdS,innovCov);
 svDeg = svd(J(:,4:6))*deg2rad(1);
 
 jit = struct('jacobian',J,'planeZ',jInfo.planeZ,'zEffectiveM',zEff, ...
@@ -244,6 +266,8 @@ jit = struct('jacobian',J,'planeZ',jInfo.planeZ,'zEffectiveM',zEff, ...
     'sigmaBaseM',c.study.positionSigmaM, ...
     'sigmaPredM',sqrt(max(0,0.5*rj.parts.prediction)), ...
     'sigmaDriftM',sqrt(max(0,0.5*rj.parts.drift)), ...
+    'sigmaValveM',sqrt(max(0,0.5*rj.parts.valve)), ...
+    'valve',rj.valve, ...
     'sigmaIsoM',rj.sigmaIsoM,'sigmaMaxM',rj.sigmaMaxM, ...
     'covBase',(c.study.positionSigmaM^2)*eye(2), ...
     'covPred',J*poseCov*J.','covDrift',J*rateCov*J.'*(lat.holdS^2/12), ...
@@ -253,7 +277,7 @@ end
 function tbl = delaySummaryTable(c)
 winds = c.sea.windsMps;
 profiles = {'min','nominal','max'};
-predictors = {'hold','cv','ca','ar','harmonic','auto'};
+predictors = {'hold','cv','ca','ar','vff_ar','harmonic','auto'};
 g0 = wris_reference(c);
 g0.hIn = c.ris.thickness*c.optics.screenFraction;
 g0.hOut = c.ris.thickness-g0.hIn;
