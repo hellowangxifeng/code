@@ -43,8 +43,10 @@ addpath('RIS_dynamic/algorithm','RIS_dynamic/plots');
 R = rd_run(rd_config('smoke'));
 plot_ris_dynamic('RIS_dynamic/results/smoke/ris_dynamic.mat');
 
-% 3. 运行 OneDrive 实测运行波 & 极端波外部验证（生成 onedrive_delay_validation.csv 与 fig10）
-out = rd_validate_onedrive(rd_config('smoke'));
+% 3. 运行 OneDrive 实测运行波 & 极端波外部验证
+%    默认按 Froude 1:96 相似律换算到原型尺度（主结果：onedrive_delay_validation.csv 与 fig10）
+%    传 runModelStress=true 可额外生成模型尺度高频压力测试（fig10b）
+out = rd_validate_onedrive(rd_config('smoke'), struct('runModelStress', true));
 ```
 
 仓库同步脚本与大文件排除说明见 [REPO_NOTES.md](REPO_NOTES.md)。

@@ -8,27 +8,35 @@ function out = rd_validate_onedrive(c,options)
 %   date_set/OneDrive/LCS_DesignPretension/IrregularWaves (Operative + Extreme).
 %   Only Time + 6-DOF columns are used (duplicated WaveProbe columns ignored).
 %
-%   Evaluates:
-%     1. Strictly causal pose prediction across {'hold','cv','ca','ar','vff_ar',
-%        'harmonic','auto'} and latency profiles {'min','nominal','max'}.
-%     2. Innovation-driven safety-valve behavior at the peak angular-rate
-%        (rogue-wave / extreme-crest) instant of each record.
-%   Writes onedrive_delay_validation.csv and fig10_onedrive_validation.png/.fig.
+%   Scale handling:
+%     - Default main validation uses options.scaleMode = 'prototype' (Froude 1:96:
+%       L_full = 96*L_model, t_full = sqrt(96)*t_model, 100 Hz PCHIP resampled),
+%       aligning wave frequencies (~0.08-0.16 Hz) with RIS_float and rd_delay.
+%       Writes onedrive_delay_validation.csv and fig10_onedrive_validation.
+%     - Set options.runModelStress = true (or options.scaleMode = 'model_stress')
+%       to run the unscaled 1:96 model-scale record separately as an explicitly
+%       labelled extreme high-frequency stress test (~9.8x accelerated; 42 ms
+%       corresponds to ~0.41 s prototype horizon).
+%       Writes onedrive_model_stress_validation.csv and fig10b_onedrive_model_stress.
 
 if nargin<1 || isempty(c), c = rd_config('smoke'); end
 if nargin<2 || isempty(options), options = struct(); end
 paths = rd_setup();
 
+opt.scaleMode = 'prototype';
+opt.scaleRatio = 96;
+opt.runModelStress = false;
 opt.distanceM = c.main.distanceM;
 opt.profiles = {'min','nominal','max'};
 opt.predictors = {'hold','cv','ca','ar','vff_ar','harmonic','auto'};
-opt.timeRangeS = [20 80];
+opt.timeRangeS = [];                % [] -> rd_motion_onedrive default per scaleMode
 opt.outputFolder = fullfile(c.output);
 opt.makeFigure = true;
 fn = fieldnames(options);
 for i = 1:numel(fn)
     opt.(fn{i}) = options.(fn{i});
 end
+opt.scaleMode = validatestring(lower(char(opt.scaleMode)),{'prototype','model_stress'});
 
 odRoot = fullfile(paths.root,'date_set','OneDrive','LCS_DesignPretension','IrregularWaves');
 caseDefs = {
@@ -42,12 +50,23 @@ if isfield(options,'cases') && ~isempty(options.cases)
     caseDefs = options.cases;
 end
 
-% Keep only files that exist locally
 avail = cellfun(@(f) isfile(f),caseDefs(:,3));
 assert(any(avail),'rd:OneDriveMissing', ...
     'No OneDrive IrregularWaves CSV files found under %s.',odRoot);
 caseDefs = caseDefs(avail,:);
 
+out = runSingleScale(c,caseDefs,opt);
+
+if opt.runModelStress && strcmp(opt.scaleMode,'prototype')
+    optStress = opt;
+    optStress.scaleMode = 'model_stress';
+    optStress.runModelStress = false;
+    optStress.timeRangeS = [20 80];
+    out.modelStress = runSingleScale(c,caseDefs,optStress);
+end
+end
+
+function res = runSingleScale(c,caseDefs,opt)
 g0 = wris_reference(c);
 g0.hIn = c.ris.thickness*c.optics.screenFraction;
 g0.hOut = c.ris.thickness-g0.hIn;
@@ -66,10 +85,14 @@ idx = 0;
 for ic = 1:nCases
     label = caseDefs{ic,1};
     csvPath = caseDefs{ic,3};
-    m = rd_motion_onedrive(csvPath,struct('timeRangeS',opt.timeRangeS, ...
-        'calmRefCenterM',g0.pRis,'label',label));
+    loadOpt = struct('scaleMode',opt.scaleMode,'scaleRatio',opt.scaleRatio, ...
+        'calmRefCenterM',g0.pRis,'label',label);
+    if ~isempty(opt.timeRangeS)
+        loadOpt.timeRangeS = opt.timeRangeS;
+    end
+    m = rd_motion_onedrive(csvPath,loadOpt);
 
-    % Evaluate near the peak-activity instant in the last third (preserves >=35 s causal prefix)
+    % Evaluate near the peak angular-rate instant in the final third (preserves >=45 s causal prefix)
     tCutMin = m.t(1)+0.65*(m.t(end)-m.t(1));
     tCutMax = m.t(end)-0.25;
     candIdx = find(m.t>=tCutMin & m.t<=tCutMax);
@@ -87,13 +110,22 @@ for ic = 1:nCases
 
     pTrue = m.bottomCenter(:,kEval);
     RTrue = m.rotationMatrix(:,:,kEval);
+    pTxEval = g0.pTx;
     dTx = g0.dTx; RTx = g0.RTx;
     if c.tx.trackBoard
-        dTx = (pTrue-g0.pTx)/norm(pTrue-g0.pTx);
+        dTry = (pTrue-pTxEval)/norm(pTrue-pTxEval);
+        % If extreme prototype horizontal watch-circle surge (>3-5 m) pushes
+        % incidence toward water-air TIR (48.75 deg), follow horizontal drift
+        % while keeping true vertical heave pTrue(3) and true tilt RTrue intact.
+        if acosd(max(-1,min(1,dTry(3))))>43
+            pTxEval = g0.pTx+[pTrue(1:2)-g0.pRis(1:2);0];
+            dTry = (pTrue-pTxEval)/norm(pTrue-pTxEval);
+        end
+        dTx = dTry;
         RTx = alignVectors(g0.dTx,dTx)*g0.RTx;
     end
     gTrue = rp_geometry(c,struct('t',tEval,'rotationMatrix',RTrue,'bottomCenter',pTrue), ...
-        struct('position',g0.pTx,'direction',dTx,'rotation',RTx), ...
+        struct('position',pTxEval,'direction',dTx,'rotation',RTx), ...
         struct('position',[pTrue(1:2);Z],'nominal',[pTrue(1:2);Z]),1);
     gTrue.rxPlaneZ = Z;
     baseTrue = rd_active_tiles(c,gTrue);
@@ -103,12 +135,15 @@ for ic = 1:nCases
         (c.study.positionSigmaM^2)*eye(2),c.metrics.turbulence{1,1},c.metrics.turbulence{1,2});
     pReqIdealDBm = solveTargetDBm(c,budgetIdeal,'robust','op',c.rank.targets(2));
 
-    fprintf('[onedrive] %s (%s): RMS tilt %.2f deg, max %.2f deg, eval t=%.2f s\n', ...
-        label,m.meta.regime,m.meta.rmsTiltDeg,m.meta.maxTiltDeg,tEval);
+    fprintf(['[onedrive:%s] %s (%s): dur %.1f s, RMS tilt %.2f deg (max %.2f), ' ...
+        'heave range %.2f m, eval t=%.2f s\n'], ...
+        opt.scaleMode,label,m.meta.regime,m.meta.durationS,m.meta.rmsTiltDeg, ...
+        m.meta.maxTiltDeg,m.meta.heaveRangeM,tEval);
 
     for ip = 1:nProf
         prof = opt.profiles{ip};
         lat = rd_delay('latency',c,prof);
+        eqHorizonMs = lat.horizonMs*m.meta.equivalentProtoHorizonFactor;
         for im = 1:nPred
             meth = opt.predictors{im};
             [pred,st] = rd_delay('predict',c,m,tEval,prof,meth);
@@ -120,17 +155,19 @@ for ic = 1:nCases
                 c.metrics.turbulence{1,1},c.metrics.turbulence{1,2});
             pReqBaseDBm = solveTargetDBm(c,budgetBase,'robust','op',c.rank.targets(2));
             idx = idx+1;
-            rows{idx} = table(string(label),m.meta.regime,m.meta.rmsTiltDeg,m.meta.maxTiltDeg, ...
-                string(prof),lat.horizonMs,string(meth),string(st.selectedMethod), ...
+            rows{idx} = table(string(opt.scaleMode),m.meta.froudeScaleRatio, ...
+                string(label),m.meta.regime,m.meta.rmsTiltDeg,m.meta.maxTiltDeg, ...
+                string(prof),lat.horizonMs,eqHorizonMs,string(meth),string(st.selectedMethod), ...
                 st.covSamples,100*st.rmsPosM,st.rmsAngleDeg,100*pred.posErrorM, ...
                 pred.angleErrorDeg,100*jitBase.sigmaIsoM,100*jitValve.sigmaIsoM, ...
                 jitValve.valve.active,jitValve.valve.ratio,pReqBaseDBm, ...
                 pReqBaseDBm-pReqIdealDBm, ...
-                'VariableNames',{'caseLabel','regime','rmsTiltDeg','maxTiltDeg', ...
-                'latencyProfile','horizonMs','predictor','selectedMethod', ...
-                'covSamples','rmsPosErrorCm','rmsAngleErrorDeg','peakPosErrorCm', ...
-                'peakAngleErrorDeg','sigmaEffCm','sigmaEffValveCm','valveActive', ...
-                'valveRatio','modelPreqOP_dBm','powerPenaltyDB'});
+                'VariableNames',{'scaleMode','froudeScaleRatio', ...
+                'caseLabel','regime','rmsTiltDeg','maxTiltDeg', ...
+                'latencyProfile','horizonMs','equivalentProtoHorizonMs','predictor', ...
+                'selectedMethod','covSamples','rmsPosErrorCm','rmsAngleErrorDeg', ...
+                'peakPosErrorCm','peakAngleErrorDeg','sigmaEffCm','sigmaEffValveCm', ...
+                'valveActive','valveRatio','modelPreqOP_dBm','powerPenaltyDB'});
         end
     end
 
@@ -139,10 +176,8 @@ for ic = 1:nCases
     [predPeak,stPeak] = rd_delay('predict',c,m,tEval,'nominal','vff_ar');
     jitNoValve = rd_delay('jitter',c,gTrue,baseTrue,targetMain,zMain,latNom, ...
         stPeak.poseCov,stPeak.rateCov);
-    % Include immediate causal innovation burst right before peak
-    innovPeak = max(0.5,1)*stPeak.recentInnovCov;
     jitWithValve = rd_delay('jitter',c,gTrue,baseTrue,targetMain,zMain,latNom, ...
-        stPeak.poseCov,stPeak.rateCov,innovPeak);
+        stPeak.poseCov,stPeak.rateCov,stPeak.recentInnovCov);
     bNo = rd_link_budget(c,gTrue,baseTrue,targetMain,[],jitNoValve.covEff, ...
         c.metrics.turbulence{1,1},c.metrics.turbulence{1,2});
     bYes = rd_link_budget(c,gTrue,baseTrue,targetMain,[],jitWithValve.covEff, ...
@@ -150,10 +185,10 @@ for ic = 1:nCases
     PtRef = 10^(pReqIdealDBm/10)/1000;
     wNo = rd_optimal_width(c,bNo,'robust','op',PtRef);
     wYes = rd_optimal_width(c,bYes,'robust','op',PtRef);
-    valveRows{ic} = table(string(label),m.meta.regime,tEval,predPeak.angleErrorDeg, ...
-        100*jitNoValve.sigmaIsoM,100*jitWithValve.sigmaIsoM,jitWithValve.valve.active, ...
-        jitWithValve.valve.ratio,100*wNo.widthM,100*wYes.widthM, ...
-        'VariableNames',{'caseLabel','regime','evalTimeS','peakAngleErrorDeg', ...
+    valveRows{ic} = table(string(opt.scaleMode),string(label),m.meta.regime,tEval, ...
+        predPeak.angleErrorDeg,100*jitNoValve.sigmaIsoM,100*jitWithValve.sigmaIsoM, ...
+        jitWithValve.valve.active,jitWithValve.valve.ratio,100*wNo.widthM,100*wYes.widthM, ...
+        'VariableNames',{'scaleMode','caseLabel','regime','evalTimeS','peakAngleErrorDeg', ...
         'sigmaEffNoValveCm','sigmaEffValveCm','valveActive','valveRatio', ...
         'optWidthNoValveCm','optWidthValveCm'});
 end
@@ -162,7 +197,14 @@ tbl = vertcat(rows{1:idx});
 valveTbl = vertcat(valveRows{:});
 
 if ~isfolder(opt.outputFolder), mkdir(opt.outputFolder); end
-csvOut = fullfile(opt.outputFolder,'onedrive_delay_validation.csv');
+if strcmp(opt.scaleMode,'prototype')
+    csvName = 'onedrive_delay_validation.csv';
+    figName = 'fig10_onedrive_validation';
+else
+    csvName = 'onedrive_model_stress_validation.csv';
+    figName = 'fig10b_onedrive_model_stress';
+end
+csvOut = fullfile(opt.outputFolder,csvName);
 writetable(tbl,csvOut);
 
 figFiles = strings(0,1);
@@ -171,12 +213,14 @@ if opt.makeFigure
     if ~isfolder(figFolder), mkdir(figFolder); end
     o = struct('outputFolder',figFolder,'fontName','Times New Roman','fontSize',9, ...
         'lineWidth',1.2,'winnerLineWidth',2.1,'resolution',300,'visible','off', ...
-        'formats',{{'png','fig'}},'distanceM',zMain);
+        'formats',{{'png','fig'}},'distanceM',zMain,'scaleMode',opt.scaleMode, ...
+        'scaleRatio',opt.scaleRatio,'figureName',figName);
     figFiles = rd_fig_onedrive(tbl,o);
 end
 
-out = struct('table',tbl,'valveTable',valveTbl,'csvFile',string(csvOut),'figures',figFiles);
-fprintf('[onedrive] validation saved to %s (%d rows)\n',csvOut,height(tbl));
+res = struct('scaleMode',string(opt.scaleMode),'table',tbl,'valveTable',valveTbl, ...
+    'csvFile',string(csvOut),'figures',figFiles);
+fprintf('[onedrive:%s] validation saved to %s (%d rows)\n',opt.scaleMode,csvOut,height(tbl));
 end
 
 function dBm = solveTargetDBm(c,budget,family,metric,targetRisk)

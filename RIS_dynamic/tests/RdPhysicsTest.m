@@ -420,17 +420,32 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
             odCsv = fullfile(c.paths.root,'date_set','OneDrive','LCS_DesignPretension', ...
                 'IrregularWaves','Operative','Data','095_IW_OP_01.csv');
             tc.assumeTrue(isfile(odCsv),'OneDrive CSV not present on this machine.');
-            m = rd_motion_onedrive(odCsv,struct('timeRangeS',[20 55]));
-            tc.verifyEqual(m.source,'onedrive');
-            tc.verifyTrue(all(isfinite(m.bottomCenter),'all'));
-            tc.verifyTrue(all(isfinite(m.rotationMatrix),'all'));
-            tc.verifyLessThan(norm(m.rotationMatrix(:,:,100).'*m.rotationMatrix(:,:,100)-eye(3),'fro'),1e-12);
-            tc.verifyTrue(m.meta.waveProbesIgnored);
 
-            % Strictly causal prediction on real tank motion beats hold
-            tEval = m.t(end)-0.2;
-            [~,stHold] = rd_delay('predict',c,m,tEval,'nominal','hold');
-            [~,stVff]  = rd_delay('predict',c,m,tEval,'nominal','vff_ar');
+            % 1) Default prototype mode: Froude 1:96 (L*96, t*sqrt(96), 100 Hz PCHIP)
+            mProto = rd_motion_onedrive(odCsv);
+            tc.verifyEqual(mProto.source,'onedrive');
+            tc.verifyEqual(mProto.meta.scaleMode,"prototype");
+            tc.verifyTrue(mProto.meta.froudeConsistent);
+            tc.verifyEqual(mProto.meta.timeScale,sqrt(96),'RelTol',1e-12);
+            tc.verifyEqual(mProto.meta.positionScaleM,96e-3,'RelTol',1e-12);
+            tc.verifyEqual(median(diff(mProto.t)),0.01,'AbsTol',1e-12);
+            tc.verifyTrue(all(isfinite(mProto.bottomCenter),'all'));
+            tc.verifyTrue(all(isfinite(mProto.rotationMatrix),'all'));
+            tc.verifyLessThan(norm(mProto.rotationMatrix(:,:,100).'*mProto.rotationMatrix(:,:,100)-eye(3),'fro'),1e-12);
+            tc.verifyTrue(mProto.meta.waveProbesIgnored);
+
+            % 2) Explicit model-scale stress mode: timeScale = 1, L_model in m, Froude ratio verified
+            mModel = rd_motion_onedrive(odCsv,struct('scaleMode','model_stress','timeRangeS',[20 27.5]));
+            tc.verifyEqual(mModel.meta.scaleMode,"model_stress");
+            tc.verifyFalse(mModel.meta.froudeConsistent);
+            tc.verifyEqual(mProto.meta.durationS/mModel.meta.durationS,sqrt(96),'RelTol',1e-2);
+            tc.verifyEqual(mProto.meta.surgeStdM/mModel.meta.surgeStdM,96,'RelTol',2e-2);
+            tc.verifyEqual(mProto.meta.rmsTiltDeg,mModel.meta.rmsTiltDeg,'RelTol',2e-2);
+
+            % 3) Strictly causal prediction on Froude-prototype real tank motion beats hold
+            tEval = mProto.t(end)-0.2;
+            [~,stHold] = rd_delay('predict',c,mProto,tEval,'nominal','hold');
+            [~,stVff]  = rd_delay('predict',c,mProto,tEval,'nominal','vff_ar');
             tc.verifyLessThan(stVff.rmsAngleDeg,0.6*stHold.rmsAngleDeg);
         end
     end

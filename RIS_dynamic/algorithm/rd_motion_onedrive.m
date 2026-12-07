@@ -13,42 +13,81 @@ function m = rd_motion_onedrive(csvFile,options)
 %     m.rotationMatrix  3x3xN right-hand ZYX rotation matrix (world <- board)
 %     m.p, m.R          aliases of bottomCenter and rotationMatrix for rdl_*
 %     m.source          'onedrive'
-%     m.meta            provenance, NaN repair count, tilt/heave stats
+%     m.meta            provenance, Froude scaling metadata, NaN repair count
+%
+%   Scale modes (options.scaleMode):
+%     'prototype' (default)  Froude-consistent full-scale conversion for the
+%                            1:96 OC5 DeepCWind tank model (scaleRatio = 96):
+%                              L_full = lambda * L_model   (mm -> 0.096 m)
+%                              t_full = sqrt(lambda) * t_model (~9.798x)
+%                              angles unchanged (dimensionless, deg -> rad)
+%                            The band-limited prototype channels (<= 1.02 Hz,
+%                            native 10.21 Hz) are smoothly resampled via PCHIP
+%                            onto a uniform 100 Hz grid (resampleDtS = 0.01 s)
+%                            so rdl_pose_at geodesic interpolation has no 98 ms
+%                            piecewise-linear kinks.
+%     'model_stress'         Raw 1:96 model-scale stress test (timeScale = 1,
+%                            positionScaleM = 1e-3): ~9.8x accelerated waves
+%                            where 42 ms hardware latency corresponds to ~0.41 s
+%                            in prototype time and wave energy extends to ~1.6 Hz.
+%                            Use ONLY as an explicitly labelled extreme stress test.
 %
 %   Options (all optional):
-%     timeRangeS        [tStart tEnd] slice in file time (default [20 80],
-%                       skipping wavemaker ramp-up; clamped to file span)
-%     timeScale         Froude time multiplier (default 1.0 = model-scale
-%                       100 Hz high-frequency stress test; sqrt(96) for prototype)
-%     positionScaleM    unit factor for Surge/Sway/Heave -> metres (default 1e-3, mm->m)
-%     angleScaleRad     unit factor for Roll/Pitch/Yaw -> rad (default pi/180, deg->rad)
-%     zeroOffset        true (default): subtract initial-window mean Surge/Sway/Heave
-%                       so motion oscillates around calmRefCenterM
+%     scaleMode         'prototype' (default) | 'model_stress'
+%     scaleRatio        Froude geometric scale lambda (default 96)
+%     timeRangeS        [tStart tEnd] slice in raw file time (s). Defaults:
+%                       [20 27.5] for 'prototype' (~73.5 s full scale, matching
+%                       RIS_float 60 s records); [20 80] for 'model_stress'.
+%     resampleDtS       target uniform sampling step (s) after time scaling.
+%                       Default 0.01 s (100 Hz) in 'prototype', [] in 'model_stress'.
+%     timeScale         explicit override (breaks Froude consistency if mismatched)
+%     positionScaleM    explicit override (m per raw length unit)
+%     angleScaleRad     unit factor for Roll/Pitch/Yaw -> rad (default pi/180)
+%     zeroOffset        true (default): remove mean Surge/Sway/Heave offset and
+%                       anchor around calmRefCenterM
 %     zeroAngleOffset   false (default): keep real static trim; true: remove mean angle
 %     calmRefCenterM    3x1 calm world origin [x;y;z] (default [0;0;-0.003432249])
 %     label             optional condition tag string
-%
-%   Physical note: OneDrive records measure a 1:96 OC5 DeepCWind semi-submersible
-%   platform in JONSWAP operative / extreme irregular waves (model scale, 100 Hz,
-%   10 Hz low-pass). Use as an external out-of-model 6-DOF motion stress test for
-%   delay prediction and robust phase synthesis, NOT as hydrodynamic calibration
-%   of the 1 m floating glass RIS in sea_wave/RIS_float.
 
 if nargin<2 || isempty(options), options = struct(); end
 assert(isfile(csvFile),'rd:OneDriveFile','OneDrive CSV not found: %s',csvFile);
 
-opt.timeRangeS = [20 80];
-opt.timeScale = 1.0;
-opt.positionScaleM = 1e-3;
+opt.scaleMode = 'prototype';
+opt.scaleRatio = 96;
+if isfield(options,'scaleMode') && ~isempty(options.scaleMode)
+    opt.scaleMode = validatestring(lower(char(options.scaleMode)),{'prototype','model_stress'});
+end
+if isfield(options,'scaleRatio') && ~isempty(options.scaleRatio)
+    opt.scaleRatio = options.scaleRatio;
+end
+
+if strcmp(opt.scaleMode,'prototype')
+    opt.timeScale = sqrt(opt.scaleRatio);
+    opt.positionScaleM = opt.scaleRatio*1e-3;       % mm -> m, then * lambda
+    opt.timeRangeS = [20 27.5];                     % ~73.5 s prototype record
+    opt.resampleDtS = 0.01;                         % smooth 100 Hz PCHIP grid
+else
+    opt.timeScale = 1.0;
+    opt.positionScaleM = 1e-3;                      % mm -> m (model scale)
+    opt.timeRangeS = [20 80];                       % 60 s model-scale stress record
+    opt.resampleDtS = [];
+end
 opt.angleScaleRad = pi/180;
 opt.zeroOffset = true;
 opt.zeroAngleOffset = false;
 opt.calmRefCenterM = [0;0;-0.003432249];
 opt.label = '';
+
 fn = fieldnames(options);
 for i = 1:numel(fn)
-    opt.(fn{i}) = options.(fn{i});
+    if ~strcmp(fn{i},'scaleMode') && ~strcmp(fn{i},'scaleRatio')
+        opt.(fn{i}) = options.(fn{i});
+    end
 end
+
+froudeConsistent = strcmp(opt.scaleMode,'prototype') && ...
+    abs(opt.positionScaleM/(opt.scaleRatio*1e-3)-1)<1e-9 && ...
+    abs(opt.timeScale/sqrt(opt.scaleRatio)-1)<1e-9;
 
 % Read tab-delimited file using only Time + 6-DOF columns (never touch WaveProbe*)
 imp = detectImportOptions(csvFile,'FileType','text','Delimiter','\t', ...
@@ -65,21 +104,24 @@ if ~isnumeric(raw)
     raw = str2double(string(raw));
 end
 
-% Slice requested time window (clamped safely to available record)
+% Slice requested raw-file time window (with +/- 0.5 s pad for boundary-free PCHIP)
 tRaw = raw(:,1);
 validTime = isfinite(tRaw);
 raw = raw(validTime,:);
 tRaw = raw(:,1);
 assert(numel(tRaw)>=100,'rd:OneDriveShort','Too few valid samples in %s.',csvFile);
 
+tLo = tRaw(1);
+tHi = tRaw(end);
 if ~isempty(opt.timeRangeS)
     tLo = max(tRaw(1),opt.timeRangeS(1));
     tHi = min(tRaw(end),opt.timeRangeS(2));
-    if tHi<=tLo+15
+    if tHi<=tLo+0.5
         tLo = tRaw(1);
         tHi = tRaw(end);
     end
-    keep = tRaw>=tLo-1e-12 & tRaw<=tHi+1e-12;
+    pad = 0.5;
+    keep = tRaw>=max(tRaw(1),tLo-pad)-1e-12 & tRaw<=min(tRaw(end),tHi+pad)+1e-12;
     raw = raw(keep,:);
 end
 
@@ -92,14 +134,27 @@ if nanCount>0
 end
 assert(all(isfinite(dof),'all'),'rd:OneDriveNaN','Unrepairable NaN in %s.',csvFile);
 
-t = (raw(:,1)-raw(1,1)).'*opt.timeScale;
-% Ensure strictly increasing timestamps
-[t,uniqIdx] = unique(t,'stable');
+[tFile,uniqIdx] = unique(raw(:,1).','stable');
 dof = dof(uniqIdx,:);
-nt = numel(t);
+tScaled = (tFile-tLo)*opt.timeScale;
+tStartOut = 0;
+tEndOut = (tHi-tLo)*opt.timeScale;
 
-pos = dof(:,1:3).'*opt.positionScaleM;          % 3 x nt (m)
-ang = dof(:,4:6).'*opt.angleScaleRad;           % 3 x nt (rad): [roll; pitch; yaw]
+nativeRateHz = 1/median(diff(tScaled));
+posNative = dof(:,1:3).'*opt.positionScaleM;        % 3 x N_native (m)
+angNative = unwrap(dof(:,4:6).'*opt.angleScaleRad,[],2); % 3 x N_native (rad)
+
+if ~isempty(opt.resampleDtS) && opt.resampleDtS>0 && median(diff(tScaled))>opt.resampleDtS*1.05
+    t = tStartOut:opt.resampleDtS:tEndOut;
+    pos = interp1(tScaled.',posNative.',t.','pchip').';
+    ang = interp1(tScaled.',angNative.',t.','pchip').';
+else
+    inWin = tScaled>=tStartOut-1e-12 & tScaled<=tEndOut+1e-12;
+    t = tScaled(inWin)-tScaled(find(inWin,1,'first'));
+    pos = posNative(:,inWin);
+    ang = angNative(:,inWin);
+end
+nt = numel(t);
 
 if opt.zeroOffset
     pos = pos-mean(pos,2)+opt.calmRefCenterM(:);
@@ -127,13 +182,22 @@ if isempty(opt.label)
     opt.label = stem;
 end
 
+equivFactor = 1.0;
+if strcmp(opt.scaleMode,'model_stress')
+    equivFactor = sqrt(opt.scaleRatio);
+end
+
 meta = struct('file',string(csvFile),'label',string(opt.label), ...
-    'regime',regime,'samples',nt,'durationS',t(end)-t(1), ...
-    'sampleRateHz',1/median(diff(t)),'timeScale',opt.timeScale, ...
-    'positionScaleM',opt.positionScaleM,'angleScaleRad',opt.angleScaleRad, ...
-    'nanFixedCount',nanCount,'rmsTiltDeg',sqrt(mean(tiltDeg.^2)), ...
-    'maxTiltDeg',max(tiltDeg),'heaveStdCm',100*std(pos(3,:)), ...
-    'heaveRangeCm',100*(max(pos(3,:))-min(pos(3,:))), ...
+    'regime',regime,'scaleMode',string(opt.scaleMode), ...
+    'froudeScaleRatio',opt.scaleRatio,'froudeConsistent',froudeConsistent, ...
+    'equivalentProtoHorizonFactor',equivFactor, ...
+    'samples',nt,'durationS',t(end)-t(1), ...
+    'nativeSampleRateHz',nativeRateHz,'sampleRateHz',1/median(diff(t)), ...
+    'timeScale',opt.timeScale,'positionScaleM',opt.positionScaleM, ...
+    'angleScaleRad',opt.angleScaleRad,'nanFixedCount',nanCount, ...
+    'rmsTiltDeg',sqrt(mean(tiltDeg.^2)),'maxTiltDeg',max(tiltDeg), ...
+    'surgeStdM',std(pos(1,:)),'heaveStdM',std(pos(3,:)), ...
+    'heaveRangeM',max(pos(3,:))-min(pos(3,:)), ...
     'waveProbesIgnored',true);
 
 m = struct('t',t,'bottomCenter',pos,'rotationMatrix',R,'p',pos,'R',R, ...
