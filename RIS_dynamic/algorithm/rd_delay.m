@@ -98,7 +98,7 @@ if horizonS<=1e-9 || strcmp(method,'ideal')
     idx0 = find(mFull.t<=evalTimeS+1e-12);
     rateCov = causalRateCovariance(sliceMotion(mFull,idx0));
     pred = struct('method','ideal','selectedMethod','ideal','evalTimeS',evalTimeS, ...
-        'measTimeS',evalTimeS,'sampleTimeS',evalTimeS,'horizonS',0, ...
+        'measTimeS',evalTimeS,'sampleTimeS',evalTimeS,'horizonS',0,'nominalHorizonS',0, ...
         'p',truthEval.p(:),'R',truthEval.R,'trueP',truthEval.p(:),'trueR',truthEval.R, ...
         'posErrorM',0,'angleErrorDeg',0,'errorVec6',zeros(6,1));
     stats = struct('poseCov',zeros(6,6),'rateCov',rateCov,'recentInnovCov',zeros(6,6), ...
@@ -129,11 +129,14 @@ if useNative
     rateCov = causalRateCovariance(natCausal);
     mTruthCausal = resampleNativeCausal(natCausal,0.01);
 
-    % Deterministic causal sensor noise table indexed strictly from natCausal.t(1)
+    % Deterministic causal sensor noise table indexed strictly from natCausal.t(1);
+    % draw 6xN in one call so both position and attitude noise at index k are
+    % invariant to record length numel(tGrid).
     tGrid = natCausal.t(1):1/cd.sensor.rateHz:natCausal.t(end);
     stream = RandStream('mt19937ar','Seed',cd.seed);
-    noiseP = cd.sensor.positionNoiseM*randn(stream,3,numel(tGrid));
-    noiseRot = deg2rad(cd.sensor.angleNoiseDeg)*randn(stream,3,numel(tGrid));
+    noiseAll = randn(stream,6,numel(tGrid));
+    noiseP = cd.sensor.positionNoiseM*noiseAll(1:3,:);
+    noiseRot = deg2rad(cd.sensor.angleNoiseDeg)*noiseAll(4:6,:);
 
     spanS = natCausal.t(end)-natCausal.t(1);
     tStartCausal = natCausal.t(1);
