@@ -444,7 +444,10 @@ used = 0;
 for k = 1:nCuts
     sub = buildCausalSensorWindow(natCausal,tGrid,noiseP,noiseRot,cutTimes(k),keepSpan);
     if isempty(sub) || numel(sub.t)<4, continue; end
-    tTarget = sub.t(end)+horizonS;
+    % Target = cut + h (not last knot + h): the history ends at the last native
+    % knot <= cut, so each back-test sees the same knot gap (0..native step) as
+    % the final prediction from t_meas, and poseCov matches its true horizon.
+    tTarget = cutTimes(k)+horizonS;
     if tTarget>mTruthCausal.t(end), continue; end
     used = used+1;
     wins(used).sub = sub;
