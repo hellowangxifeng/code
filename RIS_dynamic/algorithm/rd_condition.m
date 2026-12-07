@@ -48,18 +48,26 @@ fprintf('    direct optimal synthesis -> %d unique RIS programs (vs 19 in legacy
 fieldHash = rd_code_hash('field');
 physical = rmfield(rd_physical(c),'direct');
 folder = fullfile(c.cache.folder,'designs');
-E = cell(1,numel(specs));
-job = @(j) rd_cached(fullfile(folder,sprintf('design_U%g_z%g_%s_w%04d_k%03d.mat',s.wind,z, ...
-    specs(j).family,round(10000*specs(j).width),round(100*specs(j).exponent))), ...
-    struct('physical',physical,'wind',s.wind,'z',z,'spec',specs(j),'code',fieldHash), ...
-    @() rd_candidate(c,s,gTrue,gDesign,target,specs(j),samples,rx,jit),c.run.resume);
+if ~isfolder(folder), mkdir(folder); end
+nSpecs = numel(specs);
+designFiles = cell(1,nSpecs);
+for j = 1:nSpecs
+    designFiles{j} = fullfile(folder,sprintf('design_U%g_z%g_%s_w%04d_k%03d.mat',s.wind,z, ...
+        specs(j).family,round(10000*specs(j).width),round(100*specs(j).exponent)));
+end
+% Strip unused direct-link photons (s.air) before broadcasting scene data to parfor workers
+sWorker = struct('designBase',s.designBase,'trueBase',s.trueBase,'a',s.a,'lcp',s.lcp,'mc',s.mc);
+wind = s.wind;
+E = cell(1,nSpecs);
 if c.run.parallel && ~isempty(ver('parallel'))
-    parfor j = 1:numel(specs)
-        E{j} = job(j); %#ok<PFBNS>
+    parfor j = 1:nSpecs
+        E{j} = evalOneSpec(c,sWorker,gTrue,gDesign,target,specs(j),samples,rx,jit, ...
+            designFiles{j},physical,fieldHash,wind,z);
     end
 else
-    for j = 1:numel(specs)
-        E{j} = job(j);
+    for j = 1:nSpecs
+        E{j} = evalOneSpec(c,sWorker,gTrue,gDesign,target,specs(j),samples,rx,jit, ...
+            designFiles{j},physical,fieldHash,wind,z);
     end
 end
 
@@ -67,6 +75,11 @@ q = struct('distanceM',z,'wind',s.wind,'Z',Z,'targetXY',target,'rxOrigin',origin
     'rxRay',rx.ray,'psi',single(rx.psi),'fovOutageExact',rx.fovOutageExact, ...
     'pose',s.pose,'q0',s.q0,'jitter',jit,'directPlan',directPlan, ...
     'direct',direct,'candidates',[E{:}]);
+end
+
+function e = evalOneSpec(c,sWorker,gTrue,gDesign,target,spec,samples,rx,jit,file,physical,fieldHash,wind,z)
+fp = struct('physical',physical,'wind',wind,'z',z,'spec',spec,'code',fieldHash);
+e = rd_cached(file,fp,@() rd_candidate(c,sWorker,gTrue,gDesign,target,spec,samples,rx,jit),c.run.resume);
 end
 
 function [specs,plan] = buildDirectSpecs(c,gDesign,base,target,rx,jit)
