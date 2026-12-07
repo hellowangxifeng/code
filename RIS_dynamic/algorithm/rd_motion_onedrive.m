@@ -141,29 +141,49 @@ tStartOut = 0;
 tEndOut = (tHi-tLo)*opt.timeScale;
 
 nativeRateHz = 1/median(diff(tScaled));
-posNative = dof(:,1:3).'*opt.positionScaleM;        % 3 x N_native (m)
-angNative = unwrap(dof(:,4:6).'*opt.angleScaleRad,[],2); % 3 x N_native (rad)
+posNativeAll = dof(:,1:3).'*opt.positionScaleM;          % 3 x N_raw (m)
+angNativeAll = unwrap(dof(:,4:6).'*opt.angleScaleRad,[],2); % 3 x N_raw (rad)
 
+inWin = tScaled>=tStartOut-1e-12 & tScaled<=tEndOut+1e-12;
+tNative = tScaled(inWin)-tStartOut;
+posNative = posNativeAll(:,inWin);
+angNative = angNativeAll(:,inWin);
+
+% Apply identical static zero offset to both native knots and resampled truth
+if opt.zeroOffset
+    posOffset = mean(posNative,2)-opt.calmRefCenterM(:);
+else
+    posOffset = -opt.calmRefCenterM(:);
+end
+posNativeAll = posNativeAll-posOffset;
+posNative = posNative-posOffset;
+
+if opt.zeroAngleOffset
+    angOffset = mean(angNative,2);
+    angNativeAll = angNativeAll-angOffset;
+    angNative = angNative-angOffset;
+end
+
+nNat = numel(tNative);
+RNative = zeros(3,3,nNat);
+for k = 1:nNat
+    RNative(:,:,k) = zyxRotation(angNative(1,k),angNative(2,k),angNative(3,k));
+end
+native = struct('t',tNative,'p',posNative,'ang',angNative,'R',RNative, ...
+    'sampleRateHz',nativeRateHz);
+
+% Full-record smooth trajectory (used ONLY for ground-truth evaluation;
+% rd_delay uses m.native truncated strictly to t <= t_cut before any PCHIP)
 if ~isempty(opt.resampleDtS) && opt.resampleDtS>0 && median(diff(tScaled))>opt.resampleDtS*1.05
     t = tStartOut:opt.resampleDtS:tEndOut;
-    pos = interp1(tScaled.',posNative.',t.','pchip').';
-    ang = interp1(tScaled.',angNative.',t.','pchip').';
+    pos = interp1(tScaled.',posNativeAll.',t.','pchip').';
+    ang = interp1(tScaled.',angNativeAll.',t.','pchip').';
 else
-    inWin = tScaled>=tStartOut-1e-12 & tScaled<=tEndOut+1e-12;
-    t = tScaled(inWin)-tScaled(find(inWin,1,'first'));
-    pos = posNative(:,inWin);
-    ang = angNative(:,inWin);
+    t = tNative;
+    pos = posNative;
+    ang = angNative;
 end
 nt = numel(t);
-
-if opt.zeroOffset
-    pos = pos-mean(pos,2)+opt.calmRefCenterM(:);
-else
-    pos = pos+opt.calmRefCenterM(:);
-end
-if opt.zeroAngleOffset
-    ang = ang-mean(ang,2);
-end
 
 R = zeros(3,3,nt);
 tiltDeg = zeros(1,nt);
@@ -191,7 +211,7 @@ meta = struct('file',string(csvFile),'label',string(opt.label), ...
     'regime',regime,'scaleMode',string(opt.scaleMode), ...
     'froudeScaleRatio',opt.scaleRatio,'froudeConsistent',froudeConsistent, ...
     'equivalentProtoHorizonFactor',equivFactor, ...
-    'samples',nt,'durationS',t(end)-t(1), ...
+    'samples',nt,'nativeSamples',nNat,'durationS',t(end)-t(1), ...
     'nativeSampleRateHz',nativeRateHz,'sampleRateHz',1/median(diff(t)), ...
     'timeScale',opt.timeScale,'positionScaleM',opt.positionScaleM, ...
     'angleScaleRad',opt.angleScaleRad,'nanFixedCount',nanCount, ...
@@ -201,7 +221,7 @@ meta = struct('file',string(csvFile),'label',string(opt.label), ...
     'waveProbesIgnored',true);
 
 m = struct('t',t,'bottomCenter',pos,'rotationMatrix',R,'p',pos,'R',R, ...
-    'source','onedrive','wind',NaN,'meta',meta);
+    'native',native,'source','onedrive','wind',NaN,'meta',meta);
 end
 
 function R = zyxRotation(roll,pitch,yaw)

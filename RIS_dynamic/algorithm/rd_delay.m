@@ -9,9 +9,12 @@ function varargout = rd_delay(action,varargin)
 %   delegate directly to RIS_delay (rdl_config, rdl_latency, rdl_sensor,
 %   rdl_pose_at, rdl_predict, rdl_jacobian, rdl_effective_jitter), while
 %   enforcing two strict statistical guarantees:
-%     1. Strict causality: the motion record m is truncated to m.t <= t_meas
-%        BEFORE calling rdl_sensor or rdl_pose_at, so no sample after
-%        t_meas = evalTimeS - h can ever enter interpolation or prediction.
+%     1. Strict causality: the motion record m (and raw m.native knots when
+%        present, e.g. 10.2 Hz Froude-scaled OneDrive data) is truncated
+%        strictly to t <= t_meas (and t <= t_cut at every backtest instant)
+%        BEFORE any PCHIP resampling, sensor sampling, or prediction, so no
+%        future knot after the causal cut can ever leak via interpolation.
+%        Evaluation truth at evalTimeS still uses the full-record trajectory.
 %     2. Out-of-sample covariance: candidate selection ('auto') and 6x6
 %        residual covariance estimation use disjoint causal time windows and
 %        evaluate both position and attitude truth at the exact same instant
@@ -104,35 +107,67 @@ if horizonS<=1e-9 || strcmp(method,'ideal')
     return
 end
 
-% STRICT CAUSALITY: slice raw motion strictly to m.t <= tMeas BEFORE sensor/interpolation!
+% STRICT CAUSALITY:
+%   - When raw native knots m.native exist with coarser spacing (> 0.015 s,
+%     e.g. 10.2 Hz Froude-prototype OneDrive data), truncate m.native strictly
+%     to t <= tMeas BEFORE any PCHIP resampling, and ALSO re-truncate m.native
+%     strictly to t <= t_cut at every backtest instant so no future knot can
+%     leak through PCHIP endpoints or slopes.
+%   - Otherwise (dense 100 Hz records such as RIS_float), truncate mFull to
+%     m.t <= tMeas BEFORE rdl_sensor.
 tMeas = evalTimeS-horizonS;
-idxCausal = find(mFull.t<=tMeas+1e-12);
-assert(numel(idxCausal)>=20 && mFull.t(idxCausal(end))-mFull.t(1)>=6.0, ...
-    'rd:CausalHistory','Insufficient causal history before t_meas = %.3f s.',tMeas);
-mCausal = sliceMotion(mFull,idxCausal);
-
 cd = makeDelayConfig(c);
-meas = rdl_sensor(cd,mCausal);      % strictly on [mCausal.t(1), mCausal.t(end)] <= tMeas!
-rateCov = causalRateCovariance(mCausal);
+useNative = isfield(m,'native') && isstruct(m.native) && ...
+    isfield(m.native,'t') && isfield(m.native,'p') && isfield(m.native,'ang') && ...
+    numel(m.native.t)>=20 && median(diff(m.native.t))>0.015;
 
-% Split [tMinFit, mCausal.t(end) - h] into DISJOINT selection vs covariance windows:
+if useNative
+    idxNat = find(m.native.t<=tMeas+1e-12);
+    assert(numel(idxNat)>=20 && m.native.t(idxNat(end))-m.native.t(1)>=6.0, ...
+        'rd:CausalHistory','Insufficient causal native history before t_meas = %.3f s.',tMeas);
+    natCausal = sliceNative(m.native,idxNat);
+    rateCov = causalRateCovariance(natCausal);
+    mTruthCausal = resampleNativeCausal(natCausal,0.01);
+
+    % Deterministic causal sensor noise table indexed strictly from natCausal.t(1)
+    tGrid = natCausal.t(1):1/cd.sensor.rateHz:natCausal.t(end);
+    stream = RandStream('mt19937ar','Seed',cd.seed);
+    noiseP = cd.sensor.positionNoiseM*randn(stream,3,numel(tGrid));
+    noiseRot = deg2rad(cd.sensor.angleNoiseDeg)*randn(stream,3,numel(tGrid));
+
+    spanS = natCausal.t(end)-natCausal.t(1);
+    tStartCausal = natCausal.t(1);
+    tEndCausal = natCausal.t(end);
+else
+    idxCausal = find(mFull.t<=tMeas+1e-12);
+    assert(numel(idxCausal)>=20 && mFull.t(idxCausal(end))-mFull.t(1)>=6.0, ...
+        'rd:CausalHistory','Insufficient causal history before t_meas = %.3f s.',tMeas);
+    mCausal = sliceMotion(mFull,idxCausal);
+    meas = rdl_sensor(cd,mCausal);      % strictly on [mCausal.t(1), mCausal.t(end)] <= tMeas!
+    rateCov = causalRateCovariance(mCausal);
+
+    spanS = mCausal.t(end)-mCausal.t(1);
+    tStartCausal = mCausal.t(1);
+    tEndCausal = mCausal.t(end);
+end
+
+% Split [tMinFit, tEndCausal - h] into DISJOINT selection vs covariance windows:
 %   Window 1 (earlier half): rank candidates if method == 'auto'
 %   Window 2 (later half, strictly after Window 1 + h): estimate out-of-sample 6x6 poseCov
 % On 60 s records (t* = 55 s), stride 0.20-0.25 s across ~23 s per half covers multiple
 % wave periods with reduced temporal autocorrelation; brief synthetic records fall back cleanly.
-spanS = mCausal.t(end)-mCausal.t(1);
 if spanS<25
     cd.predict.arWindowS = min(cd.predict.arWindowS,4.0);
     cd.predict.harmonicWindowS = min(cd.predict.harmonicWindowS,6.0);
-    tMinFit = mCausal.t(1)+max(cd.predict.arWindowS,4.0);
+    tMinFit = tStartCausal+max(cd.predict.arWindowS,4.0);
     selStride = 0.08;
     valStride = 0.05;
 else
-    tMinFit = mCausal.t(1)+max(cd.predict.arWindowS,8.0);
+    tMinFit = tStartCausal+max(cd.predict.arWindowS,8.0);
     selStride = 0.25;
     valStride = 0.20;
 end
-tMaxCut = mCausal.t(end)-horizonS-1e-9;
+tMaxCut = tEndCausal-horizonS-1e-9;
 assert(tMaxCut>tMinFit+1.0,'rd:BacktestSpan','Causal record too short for split validation.');
 
 if strcmp(method,'auto')
@@ -146,12 +181,24 @@ if strcmp(method,'auto')
     candidates = cd.predict.autoCandidates;
     bestScore = Inf;
     selectedMethod = 'ar';
-    for ic = 1:numel(candidates)
-        [~,rmsP,rmsA] = evaluateWindowErrors(cd,meas,mCausal,selCuts,horizonS,candidates{ic});
-        sc = cd.predict.leverM*deg2rad(rmsA)+rmsP;
-        if sc<bestScore
-            bestScore = sc;
-            selectedMethod = candidates{ic};
+    if useNative
+        selWindows = buildNativeBacktestWindows(cd,natCausal,mTruthCausal,tGrid,noiseP,noiseRot,selCuts,horizonS);
+        for ic = 1:numel(candidates)
+            [~,rmsP,rmsA] = evaluateNativeWindows(cd,selWindows,candidates{ic});
+            sc = cd.predict.leverM*deg2rad(rmsA)+rmsP;
+            if sc<bestScore
+                bestScore = sc;
+                selectedMethod = candidates{ic};
+            end
+        end
+    else
+        for ic = 1:numel(candidates)
+            [~,rmsP,rmsA] = evaluateWindowErrors(cd,meas,mCausal,selCuts,horizonS,candidates{ic});
+            sc = cd.predict.leverM*deg2rad(rmsA)+rmsP;
+            if sc<bestScore
+                bestScore = sc;
+                selectedMethod = candidates{ic};
+            end
         end
     end
     nSel = numel(selCuts);
@@ -161,18 +208,29 @@ else
     nSel = 0;
 end
 
-[errsVal,rmsPos,rmsAng] = evaluateWindowErrors(cd,meas,mCausal,valCuts,horizonS,selectedMethod);
+if useNative
+    valWindows = buildNativeBacktestWindows(cd,natCausal,mTruthCausal,tGrid,noiseP,noiseRot,valCuts,horizonS);
+    [errsVal,rmsPos,rmsAng] = evaluateNativeWindows(cd,valWindows,selectedMethod);
+    keepSpan = max([cd.predict.arWindowS,cd.predict.harmonicWindowS])+0.5;
+    subFinal = buildCausalSensorWindow(natCausal,tGrid,noiseP,noiseRot,tMeas,keepSpan);
+    outPred = rdl_predict(cd,subFinal,evalTimeS,selectedMethod);
+    sampleTimeS = subFinal.t(end);
+else
+    [errsVal,rmsPos,rmsAng] = evaluateWindowErrors(cd,meas,mCausal,valCuts,horizonS,selectedMethod);
+    % Predict evalTimeS from all available causal sensor samples (meas.t(end) <= tMeas)
+    outPred = rdl_predict(cd,meas,evalTimeS,selectedMethod);
+    sampleTimeS = meas.t(end);
+end
+
 nVal = size(errsVal,2);
 poseCov = (errsVal*errsVal.')/max(1,nVal);
 recentInnovCov = ewmaInnovationCov(errsVal,cd.safetyValve.ewmaAlpha);
 
-% Predict evalTimeS from all available causal sensor samples (meas.t(end) <= tMeas)
-outPred = rdl_predict(cd,meas,evalTimeS,selectedMethod);
 dP = outPred.p(:)-truthEval.p(:);
 dRot = rdl_so3_log(truthEval.R.'*outPred.R);
 
 pred = struct('method',method,'selectedMethod',selectedMethod,'evalTimeS',evalTimeS, ...
-    'measTimeS',tMeas,'sampleTimeS',meas.t(end),'horizonS',evalTimeS-meas.t(end), ...
+    'measTimeS',tMeas,'sampleTimeS',sampleTimeS,'horizonS',evalTimeS-sampleTimeS, ...
     'nominalHorizonS',horizonS,'p',outPred.p(:),'R',outPred.R, ...
     'trueP',truthEval.p(:),'trueR',truthEval.R,'posErrorM',norm(dP), ...
     'angleErrorDeg',rad2deg(norm(dRot)),'errorVec6',[dP;dRot]);
@@ -359,6 +417,130 @@ end
 
 function sub = sliceMotion(m,idx)
 sub = struct('t',m.t(idx),'p',m.p(:,idx),'R',m.R(:,:,idx));
+end
+
+function nat = sliceNative(n,idx)
+nat = struct('t',reshape(n.t(idx),1,[]),'p',n.p(:,idx),'ang',n.ang(:,idx));
+if isfield(n,'R') && ~isempty(n.R)
+    nat.R = n.R(:,:,idx);
+else
+    nat.R = zyxRotationBatch(nat.ang);
+end
+end
+
+function mDense = resampleNativeCausal(nat,dt)
+t = nat.t(1):dt:nat.t(end);
+p = interp1(nat.t.',nat.p.',t.','pchip').';
+ang = interp1(nat.t.',nat.ang.',t.','pchip').';
+R = zyxRotationBatch(ang);
+mDense = struct('t',t,'p',p,'R',R);
+end
+
+function wins = buildNativeBacktestWindows(cd,natCausal,mTruthCausal,tGrid,noiseP,noiseRot,cutTimes,horizonS)
+keepSpan = max([cd.predict.arWindowS,cd.predict.harmonicWindowS])+0.5;
+nCuts = numel(cutTimes);
+wins = repmat(struct('sub',[],'tTarget',0,'truth',[]),nCuts,1);
+used = 0;
+for k = 1:nCuts
+    sub = buildCausalSensorWindow(natCausal,tGrid,noiseP,noiseRot,cutTimes(k),keepSpan);
+    if isempty(sub) || numel(sub.t)<4, continue; end
+    tTarget = sub.t(end)+horizonS;
+    if tTarget>mTruthCausal.t(end), continue; end
+    used = used+1;
+    wins(used).sub = sub;
+    wins(used).tTarget = tTarget;
+    wins(used).truth = rdl_pose_at(mTruthCausal,tTarget);
+end
+wins = wins(1:used);
+end
+
+function [errs,rmsPosM,rmsAngleDeg] = evaluateNativeWindows(cd,wins,method)
+nW = numel(wins);
+errs = zeros(6,nW);
+for k = 1:nW
+    pr = rdl_predict(cd,wins(k).sub,wins(k).tTarget,method);
+    truth = wins(k).truth;
+    errs(:,k) = [pr.p(:)-truth.p(:);rdl_so3_log(truth.R.'*pr.R)];
+end
+rmsPosM = sqrt(mean(sum(errs(1:3,:).^2,1)));
+rmsAngleDeg = rad2deg(sqrt(mean(sum(errs(4:6,:).^2,1))));
+end
+
+function sub = buildCausalSensorWindow(natCausal,tGrid,noiseP,noiseRot,tCut,keepSpan)
+% Strictly causal sensor synthesis: truncate native knots to t <= tCut BEFORE
+% PCHIP resampling, ending strictly at the last native knot tLast <= tCut.
+iNat = find(natCausal.t<=tCut+1e-12,1,'last');
+if isempty(iNat) || iNat<4
+    sub = [];
+    return
+end
+tLast = natCausal.t(iNat);
+iNat0 = find(natCausal.t>=tLast-keepSpan-1.0,1,'first');
+if isempty(iNat0) || (iNat-iNat0+1)<4
+    iNat0 = 1;
+end
+tKnots = natCausal.t(iNat0:iNat);
+pKnots = natCausal.p(:,iNat0:iNat);
+aKnots = natCausal.ang(:,iNat0:iNat);
+
+iS1 = find(tGrid<=tLast+1e-12,1,'last');
+iS0 = find(tGrid>=max(tKnots(1),tLast-keepSpan)-1e-12,1,'first');
+if isempty(iS1) || isempty(iS0) || iS1<iS0+3
+    sub = [];
+    return
+end
+idxS = iS0:iS1;
+tq = tGrid(idxS);
+pInterp = interp1(tKnots.',pKnots.',tq.','pchip').';
+aInterp = interp1(tKnots.',aKnots.',tq.','pchip').';
+RInterp = zyxRotationBatch(aInterp);
+E = so3ExpBatch(noiseRot(:,idxS));
+RNoisy = pagemtimes(RInterp,E);
+sub = struct('t',tq,'p',pInterp+noiseP(:,idxS),'R',RNoisy);
+end
+
+function R = zyxRotationBatch(ang)
+% Vectorized right-hand ZYX rotation matrices (3 x 3 x N) from ang (3 x N).
+n = size(ang,2);
+cr = cos(ang(1,:)); sr = sin(ang(1,:));
+cp = cos(ang(2,:)); sp = sin(ang(2,:));
+cy = cos(ang(3,:)); sy = sin(ang(3,:));
+R = zeros(3,3,n);
+R(1,1,:) = cy.*cp;
+R(1,2,:) = cy.*sp.*sr-sy.*cr;
+R(1,3,:) = cy.*sp.*cr+sy.*sr;
+R(2,1,:) = sy.*cp;
+R(2,2,:) = sy.*sp.*sr+cy.*cr;
+R(2,3,:) = sy.*sp.*cr-cy.*sr;
+R(3,1,:) = -sp;
+R(3,2,:) = cp.*sr;
+R(3,3,:) = cp.*cr;
+end
+
+function E = so3ExpBatch(v)
+% Vectorized Rodrigues SO(3) exponential map (3 x 3 x N) from v (3 x N).
+n = size(v,2);
+th2 = sum(v.^2,1);
+th = sqrt(th2);
+small = th<1e-6;
+A = ones(1,n);
+B = 0.5*ones(1,n);
+A(~small) = sin(th(~small))./th(~small);
+B(~small) = (1-cos(th(~small)))./th2(~small);
+A(small) = 1-th2(small)/6;
+B(small) = 0.5-th2(small)/24;
+
+vx = v(1,:); vy = v(2,:); vz = v(3,:);
+E = zeros(3,3,n);
+E(1,1,:) = 1-B.*(vy.^2+vz.^2);
+E(1,2,:) = -A.*vz+B.*vx.*vy;
+E(1,3,:) =  A.*vy+B.*vx.*vz;
+E(2,1,:) =  A.*vz+B.*vx.*vy;
+E(2,2,:) = 1-B.*(vx.^2+vz.^2);
+E(2,3,:) = -A.*vx+B.*vy.*vz;
+E(3,1,:) = -A.*vy+B.*vx.*vz;
+E(3,2,:) =  A.*vx+B.*vy.*vz;
+E(3,3,:) = 1-B.*(vx.^2+vy.^2);
 end
 
 function Q = alignVectors(a,b)

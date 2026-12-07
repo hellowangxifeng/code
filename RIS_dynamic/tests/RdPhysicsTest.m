@@ -448,6 +448,51 @@ classdef RdPhysicsTest < matlab.unittest.TestCase
             [~,stVff]  = rd_delay('predict',c,mProto,tEval,'nominal','vff_ar');
             tc.verifyLessThan(stVff.rmsAngleDeg,0.6*stHold.rmsAngleDeg);
         end
+
+        function causalPredictionIgnoresFutureNativeSamples(tc)
+            % Corrupting raw m.native samples strictly after t_meas AND rebuilding
+            % full-record PCHIP (which alters m.bottomCenter/R in [t_meas-0.2s, t_meas])
+            % must not change predicted pose, selected method, or covariances by a single bit.
+            c = tc.c;
+            odCsv = fullfile(c.paths.root,'date_set','OneDrive','LCS_DesignPretension', ...
+                'IrregularWaves','Operative','Data','095_IW_OP_01.csv');
+            tc.assumeTrue(isfile(odCsv),'OneDrive CSV not present on this machine.');
+            m1 = rd_motion_onedrive(odCsv);
+            tEval = m1.t(end)-1.0;
+            Lnom = rd_delay('latency',c,'nominal');
+            tMeas = tEval-Lnom.horizonS;
+
+            m2 = m1;
+            futNat = m2.native.t>tMeas+1e-12;
+            tc.verifyGreaterThan(nnz(futNat),5);
+            m2.native.p(:,futNat) = 999;
+            m2.native.ang(:,futNat) = 1.2;
+            for k = find(futNat)
+                m2.native.R(:,:,k) = RIS_rotation([1.2;1.2;1.2]);
+            end
+            % Rebuild full-record PCHIP from corrupted native knots so pre-tMeas dense samples DO change
+            m2.bottomCenter = interp1(m2.native.t.',m2.native.p.',m2.t.','pchip').';
+            m2.p = m2.bottomCenter;
+            angCorrupt = interp1(m2.native.t.',m2.native.ang.',m2.t.','pchip').';
+            for k = 1:numel(m2.t)
+                m2.rotationMatrix(:,:,k) = RIS_rotation(angCorrupt(:,k));
+            end
+            m2.R = m2.rotationMatrix;
+            % Confirm global PCHIP really did leak into t <= tMeas on the dense array
+            preIdx = m1.t<=tMeas & m1.t>=tMeas-0.15;
+            tc.verifyGreaterThan(max(abs(m2.bottomCenter(:,preIdx)-m1.bottomCenter(:,preIdx)),[],'all'),1.0);
+
+            for method = {'hold','cv','ca','ar','vff_ar','harmonic','auto'}
+                [p1,s1] = rd_delay('predict',c,m1,tEval,'nominal',method{1});
+                [p2,s2] = rd_delay('predict',c,m2,tEval,'nominal',method{1});
+                tc.verifyEqual(p2.p,p1.p,'AbsTol',0);
+                tc.verifyEqual(p2.R,p1.R,'AbsTol',0);
+                tc.verifyEqual(p2.selectedMethod,p1.selectedMethod);
+                tc.verifyEqual(s2.poseCov,s1.poseCov,'AbsTol',0);
+                tc.verifyEqual(s2.rateCov,s1.rateCov,'AbsTol',0);
+                tc.verifyEqual(s2.recentInnovCov,s1.recentInnovCov,'AbsTol',0);
+            end
+        end
     end
 end
 
