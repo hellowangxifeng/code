@@ -262,7 +262,7 @@ RIS 的运动从两个方面影响光学链路。其一，RIS 的平移改变了
 
 \subsection{冻结时刻的RIS位姿}
 
-第五章的链路计算对每个风速冻结一个时刻 $t^\ast=15\,\mathrm s$（运动记录的相对时间），风向取 $50^\circ$，随机初相种子与本节相同。在冻结时刻，运动模型给出面板姿态 $R(t^\ast)$ 和下表面中心 $\mathbf p_b(t^\ast)$，同一组谐波给出海面 $\zeta(X,Y,t^\ast)$。风速 3\,m/s 时，RIS 基本保持水平，下表面中心的漂移为厘米量级；风速 9 和 12\,m/s 时，有效波高达到 1.7 和 3.5\,m，RIS 随长波面整体升沉、倾斜并发生米级水平漂移。在这种运动幅度下，若发射机光轴保持初始指向，10\,m 斜程上的光束会离开 1\,m 的面板，因此第四章令发射机光轴跟踪冻结时刻的面板中心；RIS 的倾斜则使各单元的入射切向量相对静水情况整体偏移，相位必须在冻结位姿的面板坐标中重新设计，这正是下文相位设计与第\ref{sec:c3_predictive}节预测调相的出发点。
+第五章的链路计算对每个风速计算一段 60\,s 的运动记录（积分步长 0.01\,s，记录从模型启动 25\,s 后开始），冻结其中 $t^\ast=55\,\mathrm s$ 时刻作为光到达时刻，风向取 $50^\circ$，随机初相种子与本节相同。冻结时刻之前的 55\,s 记录为第\ref{sec:c3_predictive}节的因果位姿预测提供历史样本和残差统计。在冻结时刻，运动模型给出面板的真实姿态 $R(t^\ast)$ 和下表面中心 $\mathbf p_b(t^\ast)$，同一组谐波给出海面 $\zeta(X,Y,t^\ast)$。风速 3\,m/s 时，RIS 基本保持水平，下表面中心的漂移为厘米量级；风速 9 和 12\,m/s 时，有效波高达到 1.7 和 3.5\,m，RIS 随长波面整体升沉、倾斜并发生米级水平漂移。在这种运动幅度下，若发射机光轴保持初始指向，10\,m 斜程上的光束会离开 1\,m 的面板，因此第四章令发射机光轴跟踪预测的面板中心；RIS 的倾斜则使各单元的入射切向量相对静水情况整体偏移，相位必须在预测位姿的面板坐标中重新设计，这正是下文相位设计与第\ref{sec:c3_predictive}节预测调相的出发点。
 
 \section{RIS相位设计}
 \label{sec:c3_phase}
@@ -288,14 +288,16 @@ RIS 的运动从两个方面影响光学链路。其一，RIS 的平移改变了
 
 \subsection{公共可达方向与接收机布置}
 
-不同单元的入射切向量 $\mathbf q_{\mathrm{in},m}$ 不同，每个单元可实现的出射切向量为以 $\mathbf q_{\mathrm{in},m}$ 为中心、半边长 $B_q=n_a\sin(K\Delta\theta)$ 的正方形。若要让所有单元的光会聚到同一个接收机附近，接收方向必须落在这些正方形的公共部分内。在每个轴上，排除极小尾部功率后，用加权分位数确定公共区间：
+入射光斑在液晶层上只有约 $10\times13\,\mathrm{cm}$，$40\times40$ 个单元中大多数只接收到极少的散射光。相位设计只针对承载主要弹道功率的单元：把单元按弹道功率 $P_m^{(b)}$ 降序排列，取累计功率达到总弹道功率 99.9\% 的最少单元集合 $\mathcal M_{99.9}$，主条件下约为 230 个单元。其余单元不加载梯度，落在其上的少量光按零梯度被动折射，仍完整计入复光场与 MC 的功率账本。这一截断使可达方向和相位合成的计算量降低约一个数量级，而被忽略的弹道功率只有 0.1\%。
+
+不同单元的入射切向量 $\mathbf q_{\mathrm{in},m}$ 不同，每个单元可实现的出射切向量为以 $\mathbf q_{\mathrm{in},m}$ 为中心、半边长 $B_q=n_a\sin(K\Delta\theta)$ 的正方形。若要让所有单元的光会聚到同一个接收机附近，接收方向必须落在这些正方形的公共部分内。在每个轴上，公共区间与接收方向为
 \begin{equation}
-l_d=Q_{1-\epsilon}\big(q_{\mathrm{in},m,d}-B_q\big),\qquad
-h_d=Q_{\epsilon}\big(q_{\mathrm{in},m,d}+B_q\big),\qquad
-q_{0d}=\operatorname{clip}(0,l_d,h_d)+\operatorname{sign}(q_{0d})\min\Big(\eta_c,\frac{h_d-l_d}{2}\Big),
+l_d=\max_{m\in\mathcal M_{99.9}}\big(q_{\mathrm{in},m,d}-B_q\big),\qquad
+h_d=\min_{m\in\mathcal M_{99.9}}\big(q_{\mathrm{in},m,d}+B_q\big),\qquad
+q_{0d}=\operatorname{clip}(0,l_d,h_d)+\operatorname{sign}(q_{0d})\min\Big(\eta_c,\frac{h_d-l_d}{2}\Big).
 \label{eq:c5_carrier}
 \end{equation}
-其中 $Q_p(\cdot)$ 表示以单元弹道功率为权重的 $p$ 分位数，$\epsilon=2.5\times10^{-6}$ 对应最多 $10^{-5}$ 的尾部功率。$\operatorname{clip}(0,l_d,h_d)$ 在可达区间内取最接近面板法向的值，使接收方向在器件能力范围内尽量接近竖直；$\eta_c$ 为向区间内部移动的方向余量，为单元落点的分散留出梯度余量，第五章取 $\eta_c=0.03$。由液晶层中心以 $\mathbf q_0$ 出射，按式(\ref{eq:c5_landing})与接收平面 $Z=Z_R$ 的交点即为接收机中心 $\mathbf x_{\mathrm{RX}}$。
+$\operatorname{clip}(0,l_d,h_d)$ 在可达区间内取最接近面板法向的值，使接收方向在器件能力范围内尽量接近竖直；$\eta_c$ 为向区间内部移动的方向余量，为单元落点的分散留出梯度余量，第五章取 $\eta_c=0.03$。由液晶层中心以 $\mathbf q_0$ 出射，按式(\ref{eq:c5_landing})与接收平面 $Z=Z_R$ 的交点即为接收机中心 $\mathbf x_{\mathrm{RX}}$。
 
 式(\ref{eq:c5_carrier})确定的是 RIS 能够照到的区域。由于 RIS 的最大偏转角有限，接收机只有位于该区域内，RIS 才能把全部单元的光送到接收机；第五章的所有方案都以这一 $\mathbf x_{\mathrm{RX}}$ 为共同接收机，用 RIS 去对准接收机。静水时水中 $40^\circ$ 入射对应 $q_{\mathrm{in}}=1.33\sin40^\circ\approx0.855$，可达锥最靠近法向的一侧约偏离竖直方向 $30^\circ$，而无 RIS 时折射光偏离竖直方向 $58.8^\circ$。
 
@@ -423,69 +425,115 @@ $\mathcal B=\{n_a\sin(k\Delta\theta):-K\le k\le K\}$。固定 $q_x$ 时，连续
 \section{预测调相与鲁棒光斑结合}
 \label{sec:c3_predictive}
 
-\subsection{调相时延与位姿预测}
+第\ref{sec:c3_phase}节和第\ref{sec:c5_transport}节的相位依赖于 RIS 的位姿 $(R,\mathbf p_b)$：位姿决定了各单元的入射切向量 $\mathbf q_{\mathrm{in},m}$、入射相位和功率，也决定了出射光在世界坐标中的方向与落点。实际系统从采集位姿到新相位在液晶层生效需要数十毫秒，在这段时间内 RIS 随波浪继续运动。本节把调相时延、位姿预测、预测残差和鲁棒光斑宽度连成一个完整的调相流程：用因果预测的位姿设计相位，用回测得到的预测残差统计确定等效抖动，再由链路预算直接求出与之匹配的最优光斑宽度。
 
-第\ref{sec:c3_phase}节的相位依赖于 RIS 的位姿 $(R,\mathbf p_b)$：位姿决定了各单元的入射切向量 $\mathbf q_{\mathrm{in},m}$、入射相位和功率，也决定了出射光在世界坐标中的方向与落点。实际系统中，位姿测量、相位计算和液晶响应都需要时间。记从获取位姿到新相位在液晶层生效的总时延为 $\tau$，液晶的响应时间通常为毫秒至数十毫秒。在这段时间内，RIS 随波浪继续运动；若直接使用测量时刻的位姿设计相位，生效时刻的光斑会偏离接收机。
+\subsection{调相时延链}
 
-预测调相在时刻 $t_k$ 预测生效时刻 $t_k+\tau$ 的位姿，并在预测位姿的面板坐标中设计相位：
+一次相位更新依次经过位姿采集、相位计算、驱动通信和液晶响应四个环节。液晶层按一阶系统响应，10\%--90\% 上升时间 $t_r$ 对应时间常数 $\tau_{\mathrm{LC}}=t_r/\ln9$，相位达到目标值一半的时间为 $t_{50}=\tau_{\mathrm{LC}}\ln2$。相位以周期 $T_u$ 刷新，一组相位在长度为 $T_u$ 的窗口内工作，设计时以窗口中心为目标时刻。从最近一次位姿采样到生效窗口中心的预测时长为
 \begin{equation}
-(\hat R,\hat{\mathbf p}_b)=\mathcal P\big[\mathcal I(t\le t_k);\,t_k+\tau\big],\qquad
+h=T_{\mathrm{acq}}+T_{\mathrm{cmp}}+T_{\mathrm{com}}+t_{50}+\frac{T_u}{2},
+\label{eq:c3_horizon}
+\end{equation}
+其中 $T_{\mathrm{acq}}$、$T_{\mathrm{cmp}}$、$T_{\mathrm{com}}$ 分别为采集、计算和通信时间，取 $T_u=t_r$。按位姿采集 5--10\,ms、相位计算与驱动通信各 1--5\,ms、液晶响应 10--60\,ms 的硬件范围，取各环节的下限、中值和上限，得到 $h=15.2$、42.0 和 68.9\,ms 三档预测时长，第五章以 42.0\,ms 为默认值。
+
+\subsection{因果位姿预测}
+
+位姿传感器以 200\,Hz 输出带噪声的位姿样本，位置噪声每轴 5\,mm、姿态噪声每轴 $0.05^\circ$。预测在采样时刻 $t_k$ 只使用 $t\le t_k$ 的样本，给出 $t_k+h$ 时刻的位姿：
+\begin{equation}
+(\hat R,\hat{\mathbf p}_b)=\mathcal P\big[\mathcal I(t\le t_k);\,t_k+h\big],\qquad
 \{\mathbf b_m,\phi_{0m}\}=\mathcal D\big(\hat R,\hat{\mathbf p}_b;\ \mathbf x_{\mathrm{RX}},w_t,\text{光斑族}\big),
 \label{eq:c3_predict}
 \end{equation}
-其中 $\mathcal I(t\le t_k)$ 为截至 $t_k$ 的运动信息，$\mathcal D$ 为第\ref{sec:c3_phase}节和第\ref{sec:c5_transport}节的相位设计映射。预测算子 $\mathcal P$ 可以采用两种形式。其一是基于本章运动模型的确定性预测：海面与 RIS 的运动由同一组谐波分量驱动，在已知或已估计谐波参数时，按式(\ref{eq:c3_body})向前积分到 $t_k+\tau$。其二是基于惯性测量的短时外推：
-\begin{equation}
-\hat{\mathbf p}_b=\mathbf p_b+\dot{\mathbf p}_b\tau+\frac12\ddot{\mathbf p}_b\tau^2,\qquad
-\hat R=R\exp\big([\boldsymbol\omega_B]_\times\tau\big),
-\label{eq:c3_extrapolate}
-\end{equation}
-$[\cdot]_\times$ 为叉乘矩阵。由于 $\tau$ 远小于谱峰周期（3\,m/s 时约 2.4\,s，12\,m/s 时约 9.4\,s），在 $\tau$ 内 RIS 的运动接近匀加速和匀角速，外推误差随 $\tau$ 的高阶项增长。
+其中 $\mathcal D$ 为第\ref{sec:c3_phase}节和第\ref{sec:c5_transport}节的相位设计映射。姿态以相对最新样本的旋转向量 $\mathbf v_k=\log(R_N^{\mathrm T}R_k)$ 表示，与位置组成六维分量 $\mathbf x=[\mathbf p_b;\mathbf v]$ 逐分量预测，避免了欧拉角的奇异和跳变，预测结果再经指数映射还原为 $\hat R=R_N\exp([\hat{\mathbf v}]_\times)$。预测算子 $\mathcal P$ 有以下几种：
 
-预测调相把位姿中可预测的大幅运动（米级升沉与漂移、数度的倾斜）在设计阶段消去，使光斑中心始终对准固定的接收机。第五章在每个冻结时刻按冻结位姿设计相位，对应预测误差为零的理想预测调相。
+（1）保持（Hold）：$\hat{\mathbf x}(t_k+h)=\mathbf x(t_k)$，即不作预测，作为基准。
+
+（2）匀速与匀加速外推（CV、CA）：在最近 0.10\,s 内对各分量作一次或二次最小二乘拟合后外推。由于 $h$ 远小于谱峰周期（3\,m/s 时约 2.4\,s，12\,m/s 时约 9.4\,s），短时内的运动接近匀速或匀加速。
+
+（3）自回归预测（AR）：把最近 6\,s 的样本重采样到 0.01\,s 的均匀网格，对各分量拟合 8 阶岭回归 AR 模型，递推 $h/0.01$ 步得到预测值。海浪驱动的运动是若干窄带谐波的叠加，AR 模型能够刻画其振荡结构。
+
+（4）变遗忘因子 AR（VFF-AR）：在 AR 模型中对历史样本施加指数权重 $\lambda^{M-j}$，并以近期残差能量与早期残差能量之比在线调节 $\lambda\in[0.975,0.998]$。平稳海况下 $\lambda$ 接近上限，等效记忆约 5\,s；出现突发大浪时 $\lambda$ 降低，模型迅速摆脱旧数据的影响。
+
+（5）谐波回归（Harmonic）：在 0.05--1.25\,Hz 内取 20 个频率构成余弦、正弦基，加上线性趋势，在最近 12\,s 内作岭回归后外推。
+
+（6）自动选择（Auto）：以上述 CV、CA、AR、VFF-AR 和谐波方法为候选，在近期历史上回测，选择光斑偏移量（姿态误差乘 30\,m 杠杆臂再加位置误差）均方根最小的方法。
+
+预测残差的统计量同样严格按因果方式估计。把 $t\le t_k$ 的历史分成前后两个互不重叠的时间窗：前一个窗用于自动选择方法，后一个窗以 0.2\,s 的间隔在各回测时刻 $t_j$ 截断历史、预测 $t_j+h$ 的位姿并与真实位姿比较，得到残差 $\mathbf e_j=[\hat{\mathbf p}_b-\mathbf p_b;\ \log(R^{\mathrm T}\hat R)]$ 及其二阶矩
+\begin{equation}
+\Sigma_{\mathrm{pred}}^{(6)}=\frac1{N_v}\sum_{j=1}^{N_v}\mathbf e_j\mathbf e_j^{\mathrm T}.
+\label{eq:c3_pose_cov}
+\end{equation}
+选择方法与估计残差使用不同的数据，$\Sigma_{\mathrm{pred}}^{(6)}$ 因而是样本外估计，能够如实反映所选方法在未来时刻的误差水平。在 60\,s 的运动记录中，冻结时刻 $t^\ast=55\,\mathrm s$ 之前的验证窗覆盖约 23\,s，包含多个海浪周期。
 
 \subsection{预测残差的等效抖动}
 
-预测总存在残差 $\delta\boldsymbol\alpha$（姿态，小旋转向量）和 $\delta\mathbf p$（位置）。相位按预测位姿设计后在真实位姿下工作，各单元的入射切向量和出射几何同时改变，光斑在接收平面上产生偏移。对小残差，偏移是线性的：
+相位按预测位姿设计后在真实位姿下工作。设计与工作时的液晶指令相同，但真实位姿下各单元的入射切向量和参考点发生变化，加载时按真实参考点重写常相位，使面板坐标中的相位分布保持不变：
 \begin{equation}
-\delta\mathbf x=J_\alpha\,\delta\boldsymbol\alpha+J_p\,\delta\mathbf p,\qquad
-J_\alpha=\frac{\partial\bar{\mathbf x}}{\partial\boldsymbol\alpha},\quad J_p=\frac{\partial\bar{\mathbf x}}{\partial\mathbf p},
+\phi_{0m}^{\mathrm{true}}=\operatorname{mod}\!\big[\phi_{0m}+k_0\mathbf b_m^{\mathrm T}(\mathbf r_m^{\mathrm{true}}-\mathbf r_m),\ 2\pi\big].
+\label{eq:c3_piston_shift}
+\end{equation}
+位姿残差使光斑在接收平面上整体偏移。对小残差，偏移是线性的：
+\begin{equation}
+\delta\mathbf x=J\,\mathbf e,\qquad J=\frac{\partial\bar{\mathbf x}}{\partial[\mathbf p_b;\boldsymbol\alpha]}\in\mathbb R^{2\times6},
 \label{eq:c3_pred_shift}
 \end{equation}
-其中 $\bar{\mathbf x}$ 为按式(\ref{eq:c5_landing})计算的功率加权光斑中心，两个 Jacobian 可以对同一组相位在预测位姿附近作有限差分得到。姿态残差的影响随接收距离放大：空气中出射方向偏转 $\delta\theta_a$ 时，接收平面上的偏移约为 $L_a\delta\theta_a$，$L_a$ 为 RIS 到接收机的斜距；$\delta\theta_a=0.1^\circ$ 在 30\,m 处即对应约 5\,cm 的偏移，与 8\,cm 量级的接收端位置抖动相当。
+其中 $\bar{\mathbf x}$ 为功率加权光斑中心按式(\ref{eq:c5_landing})在固定接收平面 $Z=Z_R$ 上的落点，$\boldsymbol\alpha$ 为面板坐标中的小旋转向量。接收平面固定在世界坐标中，面板的升沉改变的是面板到接收平面的有效高度 $z_{\mathrm{eff}}=Z_R-p_{b,Z}-t_g$，Jacobian 中姿态列的大小与 $z_{\mathrm{eff}}$ 成正比：空气中出射方向偏转 $0.1^\circ$ 时，30\,m 处的光斑偏移约为 5\,cm，与 8\,cm 量级的接收端位置抖动相当。水平位移列近似为单位矩阵，竖直位移列沿出射光线方向。
 
-若预测残差近似为零均值高斯分布，协方差为 $\Sigma_\alpha$ 和 $\Sigma_p$，则光斑偏移的协方差为 $\Sigma_{\mathrm{pred}}=J_\alpha\Sigma_\alpha J_\alpha^{\mathrm T}+J_p\Sigma_pJ_p^{\mathrm T}$。光斑偏移与接收机位置抖动在接收平面上的效果相同，都表现为孔径相对光斑的平移，二者相互独立时可以合并为等效抖动
+除预测残差外，RIS 在一组相位的工作窗口内仍在运动。相位以窗口中心为目标，窗口内的位姿漂移近似为 $\dot{\mathbf x}\,s$，$s$ 在 $[-T_u/2,T_u/2]$ 上均匀分布，其二阶矩为 $(T_u^2/12)\Sigma_{\dot x}$，$\Sigma_{\dot x}$ 为位姿变化率的协方差。光斑偏移与接收机位置抖动在接收平面上的效果相同，都表现为孔径相对光斑的平移，三者相互独立时合并为等效抖动
 \begin{equation}
-\Sigma_{\mathrm{eff}}=\sigma_p^2I_2+\Sigma_{\mathrm{pred}},\qquad
+\Sigma_{\mathrm{eff}}=\sigma_p^2I_2+J\Sigma_{\mathrm{pred}}^{(6)}J^{\mathrm T}+\frac{T_u^2}{12}J\Sigma_{\dot x}J^{\mathrm T},\qquad
 \sigma_{\mathrm{eff}}=\sqrt{\tfrac12\operatorname{tr}\Sigma_{\mathrm{eff}}}.
 \label{eq:c3_eff_jitter}
 \end{equation}
+$\Sigma_{\mathrm{eff}}$ 一般是各向异性的。设计时以 $S=\Sigma_{\mathrm{eff}}^{1/2}/\sigma_{\mathrm{eff}}$ 对目标落点作线性变换，使光斑沿抖动较大的方向适当拉长，同时把轴比限制在可行范围内。
 
-\subsection{鲁棒光斑宽度的选择}
+\subsection{由链路预算直接求最优光斑宽度}
 
-预测调相消去了可预测的运动，残余的随机偏移由光斑形状承担。按第五章的分析，在大位置抖动下，“尖峰加宽尾”的鲁棒光斑比聚焦光斑和平顶光斑具有更少的低功率事件，且最优光斑半径随抖动标准差近似线性增大，约为其 2.4--2.9 倍（第\ref{sec:c5_calm}节）。因此预测调相与鲁棒光斑的结合方式为：用预测位姿确定光斑中心和各单元的出射方向，用等效抖动 $\sigma_{\mathrm{eff}}$ 确定鲁棒光斑的目标宽度
+预测调相消去了可预测的运动，残余的随机偏移由光斑形状承担。光斑过窄时孔径容易移出亮区，光斑过宽时平均功率不足，最优宽度取决于发射功率、等效抖动和衰落统计。本文不在若干候选宽度上逐一计算复光场再比较，而是由复光场计算之前即可得到的链路预算参量直接求出最优宽度。
+
+这些前置参量包括：覆盖 99.9\% 入射功率的单元送入弹道光斑的功率比例 $\eta$（含玻璃—空气透射）；倾斜孔径的面积投影因子 $\kappa_{\cos}=\mathbb E[\cos\psi\,|\,\psi\le\Theta]/s_Z$；视场失收概率 $p_F$；中断门限 $P_{\mathrm{th}}$；单个单元出射光在接收平面上的二阶矩半径 $R_b$；由可达锥余量确定的宽度范围 $[w_{\min},w_{\max}]$；等效抖动 $\sigma_{\mathrm{eff}}$；以及联合衰落在深衰落区的近似 $F_H(x)\approx\kappa_Hx$。
+
+先给出闭式近似。把光斑视为半径 $R$ 的均匀圆盘，孔径中心偏移 $d\le R$ 时接收功率为 $P_t\eta\kappa_{\cos}a_R^2/R^2$，$d>R$ 时近似为零。对瑞利分布的偏移，中断概率近似为
 \begin{equation}
-w_t^\star=\arg\min_{w_t\in\mathcal W}\ \mathrm{ABER}\big(\mathcal D(\hat R,\hat{\mathbf p}_b;\mathbf x_{\mathrm{RX}},w_t,\text{鲁棒});\ \Sigma_{\mathrm{eff}}\big),
+\mathrm{OP}(R)\approx e^{-R^2/(2\sigma_{\mathrm{eff}}^2)}+\frac{\kappa_HP_{\mathrm{th}}R^2}{P_t\eta\kappa_{\cos}a_R^2},
+\label{eq:c3_op_approx}
+\end{equation}
+第一项为孔径移出光斑的概率，第二项为光斑内的衰落中断概率。令其对 $R^2$ 的导数为零，得到
+\begin{equation}
+R_\star^2=2\sigma_{\mathrm{eff}}^2\ln\frac{P_t\eta\kappa_{\cos}a_R^2}{2\sigma_{\mathrm{eff}}^2\kappa_HP_{\mathrm{th}}}.
+\label{eq:c3_closed_width}
+\end{equation}
+以 ABER 为目标时，光斑外的条件误码率为 $1/2$，同样的推导给出式(\ref{eq:c3_closed_width})中 $2\kappa_H$ 换为 $4\kappa_B$ 的结果，$\kappa_B$ 为误码率深衰落尾部的系数。式(\ref{eq:c3_closed_width})表明，最优光斑半径与等效抖动成正比，并随信噪比余量的对数缓慢增大：发射功率越高，越值得用更宽的光斑覆盖抖动的尾部。实际光斑是目标分布与单元出射光斑的卷积，扣除单元自身的展宽后得到目标宽度的初值 $w_0=\sqrt{R_\star^2-R_b^2}$，并限制在 $[w_{\min},w_{\max}]$ 内。
+
+闭式解基于均匀圆盘和一阶衰落尾部近似，作为初值使用。精确优化时，把平顶或鲁棒目标分布与方差为 $(R_b/2)^2$ 的高斯核作径向卷积，在圆形孔径上积分得到偏移 $d$ 处的增益 $G(d;w)$，再对瑞利分布的 $d$ 作 128 点 Gauss--Legendre 求积，结合精确的 EGG--Gamma-Gamma 衰落响应表计算 ABER 或 OP，在 $w_0$ 附近以 Brent 法求最小值：
+\begin{equation}
+w_t^\star(P_t)=\arg\min_{w\in[w_{\min},w_{\max}]}\ \mathcal M\big(G(\cdot;w),P_t;\ \sigma_{\mathrm{eff}},p_F,f_H\big),
 \label{eq:c3_width_select}
 \end{equation}
-以 OP 为目标时同理。预测越准确，$\Sigma_{\mathrm{pred}}$ 越小，最优宽度越接近只由接收端抖动决定的值，接收功率也越高；预测越粗糙，光斑相应展宽，以功率换取可靠性。整个流程如算法\ref{alg:c3_predictive}所示。
+$\mathcal M$ 为 ABER 或 OP。整条功率曲线上的 $w_t^\star(P_t)$ 在 19 个 Chebyshev 宽度节点上建立增益的 PCHIP 插值后逐功率求解，单次求解只需毫秒量级。这样，最优宽度直接由信噪比和链路预算参量确定，不需要先合成大量候选相位、再逐一计算复光场后比较。
+
+最后，在若干代表性工作功率（20、30、42、48、56\,dBm）和各湍流组合下求出平顶族与鲁棒族的最优宽度，把相差不超过 1.5\,cm 的宽度合并，为每个合并后的宽度合成一个相位。任一发射功率下，各方案选用宽度最接近 $w_t^\star(P_t)$ 的相位。
+
+\subsection{调相流程}
+
+预测越准确，$\Sigma_{\mathrm{pred}}^{(6)}$ 越小，最优宽度越接近只由接收端抖动决定的值，接收功率越高；预测越粗糙，光斑相应展宽，以功率换取可靠性。整个流程如算法\ref{alg:c3_predictive}所示。
 
 \begin{algorithm}[htbp]
 \caption{预测调相与鲁棒光斑结合的相位更新}
 \label{alg:c3_predictive}
-\KwIn{运动信息 $\mathcal I(t\le t_k)$；时延 $\tau$；接收机中心 $\mathbf x_{\mathrm{RX}}$；接收端抖动 $\sigma_p$；预测残差统计 $\Sigma_\alpha,\Sigma_p$；候选宽度集 $\mathcal W$}
-\KwOut{$t_k+\tau$ 时刻加载的相位 $\{\mathbf b_m,\phi_{0m}\}$}
-由式(\ref{eq:c3_predict})或(\ref{eq:c3_extrapolate})预测位姿 $(\hat R,\hat{\mathbf p}_b)$\;
-在预测位姿下计算液晶层入射场与单元功率、参考点、入射切向量（第四章）\;
+\KwIn{$t\le t_k$ 的位姿样本；预测时长 $h$；接收机中心 $\mathbf x_{\mathrm{RX}}$；接收端抖动 $\sigma_p$；发射功率 $P_t$}
+\KwOut{生效窗口内加载的相位 $\{\mathbf b_m,\phi_{0m}\}$}
+在历史前段回测候选预测器，选出预测方法\;
+在历史后段回测所选方法，由式(\ref{eq:c3_pose_cov})估计 $\Sigma_{\mathrm{pred}}^{(6)}$，并估计位姿变化率协方差 $\Sigma_{\dot x}$\;
+预测 $t_k+h$ 时刻的位姿 $(\hat R,\hat{\mathbf p}_b)$，发射机光轴转向 $\hat{\mathbf p}_b$\;
+在预测位姿下选取覆盖 99.9\% 入射功率的单元，计算其功率、参考点和入射切向量\;
 由式(\ref{eq:c3_pred_shift})和(\ref{eq:c3_eff_jitter})计算等效抖动 $\Sigma_{\mathrm{eff}}$\;
-\For{$w_t\in\mathcal W$}{
-  由式(\ref{eq:c5_whiten})--(\ref{eq:c5_piston})生成鲁棒光斑相位\;
-  按第四章的复光场模型和第五章的链路模型计算 $\Sigma_{\mathrm{eff}}$ 下的 ABER/OP\;
-}
-按式(\ref{eq:c3_width_select})选择 $w_t^\star$，在 $t_k+\tau$ 时刻加载对应相位\;
+由式(\ref{eq:c3_closed_width})得到初值，按式(\ref{eq:c3_width_select})求最优宽度 $w_t^\star(P_t)$\;
+由式(\ref{eq:c5_whiten})--(\ref{eq:c5_piston})生成鲁棒光斑相位，按式(\ref{eq:c3_piston_shift})加载到液晶层\;
 \end{algorithm}
 
-候选宽度对应的相位只依赖预测位姿，可以离线建立“位姿—宽度”相位库，在线只需查表或在相邻位姿之间插值，这一特点使该调相方式能够与液晶的刷新速率相匹配。
+算法中的预测、宽度求解和相位合成都在毫秒量级完成，计算时间远小于液晶响应时间，与液晶的刷新速率相匹配。
 
 \section{本章小结}
 
-本章建立了海面漂浮 RIS 的运动模型和相位设计方法。运动方面，完成了 29.871\,kg 整机的质量预算和静水配平，玻璃静态浸水 3.432\,mm、顶面高出水面 6.568\,mm；建立了四元数描述的六自由度刚体方程，耦合了薄板辐射/绕射载荷、侧壁压力及其解析偏航力矩和被动辐射记忆模型，给出了风速 3--12\,m/s、风向 $30^\circ$--$90^\circ$ 下 RIS 由厘米级随机晃动到米级长波轨道运动的姿态与轨迹，以及第五章所用的冻结时刻位姿。相位设计方面，在给定位姿的面板坐标中建立了出射动量与落点映射，由全部单元可达方向的公共区间确定接收机位置；以入射能量的白化径向分位数为各单元分配平顶、高斯或鲁棒目标落点，经分层 Fermat 路径反解、逐轴限幅量化和实际落点上的常相位校准得到可加载相位，并设置了 Steering-only、未调相 RIS 和无 RIS 直达三类基准。在此基础上提出了预测调相与鲁棒光斑结合的调相方式：以运动模型或惯性外推预测相位生效时刻的位姿并据此设计相位，把预测残差折算为接收平面上的等效抖动，再按等效抖动选择鲁棒光斑宽度。
+本章建立了海面漂浮 RIS 的运动模型和相位设计方法。运动方面，完成了 29.871\,kg 整机的质量预算和静水配平，玻璃静态浸水 3.432\,mm、顶面高出水面 6.568\,mm；建立了四元数描述的六自由度刚体方程，耦合了薄板辐射/绕射载荷、侧壁压力及其解析偏航力矩和被动辐射记忆模型，给出了风速 3--12\,m/s、风向 $30^\circ$--$90^\circ$ 下 RIS 由厘米级随机晃动到米级长波轨道运动的姿态与轨迹，以及第五章所用的冻结时刻位姿。相位设计方面，在给定位姿的面板坐标中建立了出射动量与落点映射，由覆盖 99.9\% 入射弹道功率的单元可达方向的公共区间确定接收机位置；以入射能量的白化径向分位数为各单元分配平顶、高斯或鲁棒目标落点，经分层 Fermat 路径反解、逐轴限幅量化和实际落点上的常相位校准得到可加载相位，并设置了 Steering-only、未调相 RIS 和无 RIS 直达三类基准。在此基础上提出了预测调相与鲁棒光斑结合的调相方式：由采集、计算、通信和液晶响应构成的时延链确定 15.2--68.9\,ms 的预测时长，以严格因果的位姿预测器预测相位生效时刻的位姿并据此设计相位；以样本外回测得到的预测残差、工作窗口内的位姿漂移和接收端抖动合成等效抖动；再由链路预算参量给出最优光斑半径的闭式初值 $R_\star^2=2\sigma_{\mathrm{eff}}^2\ln[P_t\eta\kappa_{\cos}a_R^2/(2\sigma_{\mathrm{eff}}^2\kappa_HP_{\mathrm{th}})]$，经一维精确优化直接得到与发射功率匹配的鲁棒光斑宽度。

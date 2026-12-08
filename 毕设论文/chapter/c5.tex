@@ -1,18 +1,18 @@
 \chapter{动态海面下RIS辅助水空链路的性能增强}
 \label{chap:phase}
 
-第三章给出了 RIS 的运动模型和相位设计方法，第四章给出了任意相位下接收端的复光场。本章把二者放到同一个动态海况中，研究 RIS 对水空直接链路性能的增强。对每个风速冻结一个海面时刻：同一组海浪谐波同时给出 RIS 的位置与姿态和直达光穿过的粗糙海面，五条链路——无 RIS 直达链路、Steering-only、Flat top、Robust ABER/OP 和 Max mean power——在这一冻结海面下共用同一个接收机，接收机在相同位置以相同的统计规律抖动。
+第三章给出了 RIS 的运动模型和预测调相与鲁棒光斑结合的调相方式，第四章给出了任意相位下接收端的复光场。本章把二者放到同一个动态海况中，研究 RIS 对水空直接链路性能的增强。对每个风速冻结一个光到达时刻：同一组海浪谐波同时给出 RIS 的真实位姿和直达光穿过的粗糙海面，RIS 的相位则按调相时延之前的因果位姿预测设计，在真实位姿下工作。五条链路——无 RIS 直达链路、Steering-only、Flat top、Robust ABER/OP 和 Max mean power——在这一冻结海面下共用同一个接收机，接收机在相同位置以相同的统计规律抖动。
 
-本章首先给出链路场景与参数，以及无 RIS 直达链路的粗糙海面 MC 模型；然后建立计及位置抖动、角度误差、倾斜有限孔径、有限视场和海洋—大气联合湍流的接收性能模型，给出各方案的选择规则和最优方法的判定准则；接着给出接收平面光强、主条件下的 ABER 与 OP、四种湍流组合以及 4 个接收距离与 3 个风速组合下的结果；最后在静水水平 RIS 条件下分析光斑宽度、接收端扰动和入射角对性能的影响机理。
+本章首先给出链路场景与参数，以及无 RIS 直达链路的粗糙海面 MC 模型；然后建立计及位置抖动、角度误差、倾斜有限孔径、有限视场和海洋—大气联合湍流的接收性能模型，给出各方案的相位确定方式和最优方法的判定准则；接着给出接收平面光强、主条件下的 ABER 与 OP、四种湍流组合以及 4 个接收距离与 3 个风速组合下的结果；最后分析接收机的服务区域、调相时延与位姿预测的影响，并以水池实测的浮体运动检验预测调相的适用性。
 
 \section{链路场景与参数设置}
 \label{sec:c5_scene}
 
-对风速 $U\in\{3,9,12\}\,\mathrm{m/s}$，按第三章的运动模型计算 RIS 的六自由度运动，冻结 $t^\ast=15\,\mathrm s$ 时刻的面板位姿 $(R,\mathbf p_b)$ 和海面 $\zeta(X,Y,t^\ast)$。发射机位于静水面板下表面中心斜下方 10\,m 处，静水入射角 $40^\circ$，光轴按式(\ref{eq:c4_track})跟踪冻结时刻的面板中心。接收平面位于静水液晶层中心上方 $z\in\{10,20,30,50\}\,\mathrm m$ 处（式(\ref{eq:c2_zr})），共 12 个“风速—高度”条件，主条件为 $z=30\,\mathrm m$、$U=9\,\mathrm{m/s}$。
+对风速 $U\in\{3,9,12\}\,\mathrm{m/s}$，按第三章的运动模型计算 RIS 60\,s 的六自由度运动，冻结 $t^\ast=55\,\mathrm s$ 时刻的真实面板位姿 $(R,\mathbf p_b)$ 和海面 $\zeta(X,Y,t^\ast)$。调相时延取中值档 $h=42.0\,\mathrm{ms}$，预测器为自动选择（第\ref{sec:c3_predictive}节）：由 $t\le t^\ast-h$ 的带噪位姿样本预测 $t^\ast$ 时刻的位姿 $(\hat R,\hat{\mathbf p}_b)$，并由样本外回测估计预测残差的协方差。发射机位于静水面板下表面中心斜下方 10\,m 处，静水入射角 $40^\circ$，光轴按式(\ref{eq:c4_track})转向预测的面板中心。接收平面位于静水液晶层中心上方 $z\in\{10,20,30,50\}\,\mathrm m$ 处（式(\ref{eq:c2_zr})），在世界坐标中固定，共 12 个“风速—高度”条件，主条件为 $z=30\,\mathrm m$、$U=9\,\mathrm{m/s}$。
 
-接收机的布置遵循 RIS 的器件能力：由于液晶单元的最大偏转角为 $15.414^\circ$，RIS 只能把光送到一个有限的方向锥内。对每个条件，按冻结位姿下各单元的入射切向量由式(\ref{eq:c5_carrier})确定全部单元的公共可达方向，取 $\eta_c=0.03$，接收机中心 $\mathbf x_{\mathrm{RX}}$ 取为液晶层中心沿该方向出射的光线与接收平面的交点，视轴按式(\ref{eq:c2_boresight})指向 RIS 上表面中心。五条链路共用这一接收机，并共用同一组 8192 个位置抖动与角度误差样本，因此各方案之间是成对比较。
+接收机的布置遵循 RIS 的器件能力：由于液晶单元的最大偏转角为 $15.414^\circ$，RIS 只能把光送到一个有限的方向锥内。对每个条件，在预测位姿下取覆盖 99.9\% 入射弹道功率的单元，由式(\ref{eq:c5_carrier})确定其公共可达方向，取 $\eta_c=0.03$，接收机中心 $\mathbf x_{\mathrm{RX}}$ 取为液晶层中心沿该方向出射的光线与接收平面的交点，视轴按式(\ref{eq:c2_boresight})指向 RIS 上表面中心。五条链路共用这一接收机，并共用同一组 8192 个位置抖动与角度误差样本，因此各方案之间是成对比较。
 
-四个 RIS 方案的相位都在冻结位姿下按第三章设计，对应理想预测下的预测调相：Steering-only 以全局相位斜坡把光束中心对准接收机；Flat top 和 Robust 以逐单元方向和目标宽度控制光斑的会聚与形状，目标宽度取 4、6、8、10、13、16、20、25、30\,cm 共 9 档；Max mean power 在平顶族和鲁棒族的可行相位中取平均接收功率最大者。每个条件共 19 个 RIS 相位，全部条件共 228 个，每个相位的接收光强都按第四章的复光场模型计算，并由独立 MC 验证（第\ref{sec:c4_validation}节）。无 RIS 直达链路按第\ref{sec:c5_direct}节的 MC 计算。主要参数见表\ref{tab:c5_param}。
+四个 RIS 方案的相位都按第三章在预测位姿下合成，经式(\ref{eq:c3_piston_shift})加载后在真实位姿下传播，因而预测残差如实体现在接收端光强中：Steering-only 以全局相位斜坡把光束中心对准接收机；Flat top 和 Robust 由式(\ref{eq:c3_width_select})在等效抖动 $\Sigma_{\mathrm{eff}}$ 下直接求出最优宽度，并以 $S=\Sigma_{\mathrm{eff}}^{1/2}/\sigma_{\mathrm{eff}}$ 匹配抖动的各向异性；Max mean power 取可行范围内的聚焦极限宽度 $w_{\min}$。每个条件在 5 个代表性工作功率和 4 种湍流组合下求出最优宽度，按 1.5\,cm 容差合并后合成相位。每个相位的接收光强都按第四章的复光场模型计算，并由独立 MC 验证（第\ref{sec:c4_validation}节）。无 RIS 直达链路按第\ref{sec:c5_direct}节的 MC 计算。主要参数见表\ref{tab:c5_param}。
 
 \begin{table}[htbp]
 \caption{动态海面链路仿真参数}
@@ -25,8 +25,11 @@
 波长、参考发射功率、发散参数 & 532\,nm，1\,W，$\vartheta=0.01\,\mathrm{rad}$ \\
 折射率 & $n_w=1.33$，$n_g=1.50$，$n_a=1$ \\
 水体参数 & 清澈大洋水，$a=0.114$，$b=0.037$，$c=0.151\,\mathrm{m^{-1}}$，$g=0.924$ \\
-水下斜程与静水入射角 & 10\,m，$40^\circ$，发射机跟踪 RIS \\
-海况 & Neumann 方向谱，$U=3,9,12\,\mathrm{m/s}$，风向 $50^\circ$，冻结 $t^\ast=15\,\mathrm s$ \\
+水下斜程与静水入射角 & 10\,m，$40^\circ$，发射机跟踪预测的 RIS 中心 \\
+海况 & Neumann 方向谱，$U=3,9,12\,\mathrm{m/s}$，风向 $50^\circ$，60\,s 记录中冻结 $t^\ast=55\,\mathrm s$ \\
+调相时延与预测 & $h=42.0\,\mathrm{ms}$（另有 15.2、68.9\,ms），自动选择预测器 \\
+位姿传感器 & 200\,Hz，位置噪声每轴 5\,mm，姿态噪声每轴 $0.05^\circ$ \\
+参与调相的单元 & 覆盖 99.9\% 入射弹道功率的单元（约 230 个） \\
 接收距离 & $z=10,20,30,50\,\mathrm m$（主条件 30\,m） \\
 接收孔径半径、视场半角 & 5\,cm，130\,mrad \\
 位置抖动标准差（每轴） & $\sigma_p=80\,\mathrm{mm}$ \\
@@ -34,7 +37,7 @@
 响应度、热噪声、中断门限 & 0.5\,A/W，50\,$\mu$A，$\gamma_{\mathrm{th}}=10$ \\
 海洋湍流 & EGG，弱/强两组参数（表\ref{tab:c5_egg}） \\
 大气湍流 & Gamma-Gamma，弱 $(\alpha,\beta)=(17,16)$，强 $(4.2,1.4)$ \\
-RIS 相位 & 每条件 1 个 Steering-only，平顶、鲁棒族各 9 个宽度 \\
+RIS 相位 & 每条件 1 个 Steering-only，平顶、鲁棒族按最优宽度直接合成 \\
 光子数 & 复光场散射晕 $3\times10^5$，RIS 链路 MC 验证 $10^6$，直达 MC $2\times10^6$ \\
 接收扰动样本数 & 8192（五条链路共用） \\
 发射功率范围 & $-10$--90\,dBm，步长 0.5\,dB \\
@@ -168,28 +171,28 @@ $G=0$ 时条件误码率为 $1/2$，条件中断概率为 1。为了避免依赖
 \end{equation}
 即视场失收概率构成误码率和中断概率的平台。
 
-\section{方案选择与最优方法判定}
+\section{方案的相位确定与最优方法判定}
 \label{sec:c5_opt}
 
 \subsection{可行性约束}
 
-每个候选方案 $\mathcal D=(\text{光斑族},w_t,\eta_c)$ 必须先生成合法相位并完成实际传播，然后检查实际光斑是否满足
+每个合成的相位都要完成实际传播，然后检查实际光斑是否满足
 \begin{equation}
 w_{\mathrm{min}}\ge0.04\,\mathrm m,\qquad w_{\mathrm{eq}}\ge0.04\,\mathrm m,\qquad \chi\le1.35,\qquad R_{0.5}\ge0.02\,\mathrm m.
 \label{eq:c5_feasible}
 \end{equation}
-前两项限制光斑的二阶矩宽度，第三项限制光斑的椭圆度，第四项限制半能量半径，防止方案依靠低能量的宽尾部满足二阶矩约束、同时把主要能量压缩为一个窄焦点。目标宽度 $w_t$ 与实际宽度并不相同，约束一律作用于实际传播结果。Steering-only 只有一个相位，不受该约束。
+前两项限制光斑的二阶矩宽度，第三项限制光斑的椭圆度，第四项限制半能量半径，防止方案依靠低能量的宽尾部满足二阶矩约束、同时把主要能量压缩为一个窄焦点。约束一律作用于实际传播结果。Steering-only 只有一个相位，不受该约束。
 
-\subsection{各方案的选择规则}
+\subsection{各方案的相位确定}
 
-在每个发射功率 $P_t$ 上，各 RIS 方案在各自的设计池中选择相位：
+各 RIS 方案的相位由复光场计算之前的链路预算参量确定。在每个发射功率 $P_t$ 上，令 $w^\star_{\mathrm{flat}}(P_t)$ 和 $w^\star_{\mathrm{rob}}(P_t)$ 为式(\ref{eq:c3_width_select})对平顶族和鲁棒族给出的最优宽度，各方案选用
 \begin{equation}
-\mathcal D_{\mathrm{Flat}}^\star(P_t)=\arg\min_{\mathcal D\in\mathcal F_{\mathrm{flat}}}\mathcal M_{\mathcal D}(P_t),\qquad
-\mathcal D_{\mathrm{Rob}}^\star(P_t)=\arg\min_{\mathcal D\in\mathcal F_{\mathrm{rob}}}\mathcal M_{\mathcal D}(P_t),\qquad
-\mathcal D_P^\star=\arg\max_{\mathcal D\in\mathcal F_{\mathrm{flat}}\cup\mathcal F_{\mathrm{rob}}}\overline P_{r,\mathcal D},
+\mathcal D_{\mathrm{Flat}}^\star(P_t)=\arg\min_{\mathcal D\in\mathcal F_{\mathrm{flat}}}\big|w_{\mathcal D}-w^\star_{\mathrm{flat}}(P_t)\big|,\qquad
+\mathcal D_{\mathrm{Rob}}^\star(P_t)=\arg\min_{\mathcal D\in\mathcal F_{\mathrm{rob}}}\big|w_{\mathcal D}-w^\star_{\mathrm{rob}}(P_t)\big|,\qquad
+\mathcal D_P^\star=\arg\min_{\mathcal D\in\mathcal F_{\mathrm{flat}}\cup\mathcal F_{\mathrm{rob}}}\big|w_{\mathcal D}-w_{\min}\big|,
 \label{eq:c5_objectives}
 \end{equation}
-其中 $\mathcal M$ 为 ABER（Robust ABER）或 OP（Robust OP），Flat top 在 ABER 图中取 ABER 最小、在 OP 图中取 OP 最小；$\mathcal F_{\mathrm{flat}}$ 与 $\mathcal F_{\mathrm{rob}}$ 分别为平顶族和鲁棒族满足式(\ref{eq:c5_feasible})的相位。逐功率选择代表可调相位库的性能包络：低功率时噪声主导，较窄的光斑更有利；高功率时低功率尾部主导，较宽的光斑更有利。Flat top 与 Robust 的设计池互不重叠，两者的差别只来自目标光斑族，比较结果反映的是光斑形状本身的作用。Max mean power 以平均接收功率为目标，与发射功率无关。平均功率只描述接收功率分布的一阶矩，两个平均功率相同的候选可能具有完全不同的低功率尾部，因此三类目标的最优解一般不同。排序指标相等时，依次比较另一风险指标和平均功率。相位选择只使用复光场结果，MC 验证曲线沿用同一组选择。
+其中 $\mathcal F_{\mathrm{flat}}$ 与 $\mathcal F_{\mathrm{rob}}$ 分别为平顶族和鲁棒族满足式(\ref{eq:c5_feasible})的合成相位，$w_{\mathcal D}$ 为相位 $\mathcal D$ 的目标宽度。Robust ABER 与 Robust OP 分别按 ABER 和 OP 求最优宽度，Flat top 在 ABER 图中按 ABER、在 OP 图中按 OP 求最优宽度。低功率时噪声主导，最优宽度较窄；高功率时低功率尾部主导，最优宽度随 $\ln P_t$ 增大。Flat top 与 Robust 的设计池互不重叠，两者的差别只来自目标光斑族。Max mean power 取聚焦极限，代表以平均接收功率为目标的设计，与发射功率无关。相位的确定完全不使用复光场或 MC 的链路结果，复光场和 MC 只用于评估；因此本章的比较同时检验了第三章由前置参量直接求最优宽度的方法。
 
 \subsection{最优方法的判定}
 
@@ -205,28 +208,30 @@ w_{\mathrm{min}}\ge0.04\,\mathrm m,\qquad w_{\mathrm{eq}}\ge0.04\,\mathrm m,\qqu
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{c5/dyn_fig1_irradiance_rx.png}
-\caption{接收平面光强分布（$z=30\,\mathrm m$，$U=9\,\mathrm{m/s}$，$t^\ast=15\,\mathrm s$，1\,W 参考发射功率）}
+\caption{接收平面光强分布（$z=30\,\mathrm m$，$U=9\,\mathrm{m/s}$，$t^\ast=55\,\mathrm s$，$h=42.0\,\mathrm{ms}$ 预测调相，1\,W 参考发射功率）}
 \label{fig:c5_irradiance}
 \end{figure}
 
-无 RIS 直达链路在接收机附近只有稀疏的散射光和粗糙海面偶然折射过来的光点，$\langle G\rangle=1.92\times10^{-7}$。Steering-only 把光束中心对准了接收机，但光斑保持原光束经界面后的发散，在 30\,m 处远大于 $\pm60\,\mathrm{cm}$ 的显示范围，并呈现每个单元出射光形成的方格状亮斑，接收机只收到其中一小部分，$\langle G\rangle=9.66\times10^{-4}$，比直达链路高约 37\,dB。Flat top 把各单元的出射光会聚为半径约 15\,cm 的均匀圆盘，$\langle G\rangle=4.56\times10^{-3}$；Robust ABER 与 Robust OP 在该功率下选中同一个相位，形成中心最亮、向外缓慢衰减的光斑，$\langle G\rangle=6.24\times10^{-3}$，比直达链路高约 45\,dB；Max mean power 把功率会聚为半径约 5\,cm 的亮斑，$\langle G\rangle=1.22\times10^{-2}$，平均功率最高。RIS 的逐单元调制同时完成了两件事：把光从约 30\,m 外的直射方向拉到接收机，把光斑尺寸控制到与接收端抖动相当的范围。
+无 RIS 直达链路在接收机附近只有稀疏的散射光和粗糙海面偶然折射过来的光点，$\langle G\rangle=1.37\times10^{-7}$。Steering-only 把光束中心对准了接收机，但光斑保持原光束经界面后的发散，在 30\,m 处远大于 $\pm60\,\mathrm{cm}$ 的显示范围，并呈现每个单元出射光形成的方格状亮斑，$\langle G\rangle=9.78\times10^{-4}$，比直达链路高约 39\,dB。Flat top 把各单元的出射光会聚为半径约 20\,cm 的均匀圆盘，$\langle G\rangle=4.31\times10^{-3}$；Robust ABER 与 Robust OP 在该功率下选中同一个相位，形成中心最亮、向外缓慢衰减的光斑，$\langle G\rangle=4.26\times10^{-3}$，比直达链路高约 45\,dB；Max mean power 把功率会聚为半径约 8\,cm 的亮斑，$\langle G\rangle=6.82\times10^{-3}$，平均功率最高。
+
+各光斑中心相对接收机都向 $+x$ 方向偏移约 5--10\,cm，这是位姿预测残差在接收端的直接体现：相位按预测位姿设计，在真实位姿下工作，0.1$^\circ$ 量级的姿态残差经 30\,m 的距离放大为厘米级偏移。鲁棒光斑的宽尾使接收孔径在偏移后仍位于高光强区，聚焦光斑则使孔径落在亮斑边缘。RIS 的逐单元调制同时完成了三件事：把光从约 30\,m 外的直射方向拉到接收机，把光斑尺寸控制到与等效抖动相当的范围，并以光斑宽度吸收预测残差。
 
 \subsection{主条件下的平均误码率与中断概率}
 
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{c5/dyn_fig2_aber_op_main.png}
-\caption{主条件下五条链路的ABER与OP（$z=30\,\mathrm m$，$U=9\,\mathrm{m/s}$，弱海洋EGG与弱大气GG）。实线为复光场，空心标记为同一组相位的MC结果，点线为无RIS直达链路}
+\caption{主条件下五条链路的ABER与OP（$z=30\,\mathrm m$，$U=9\,\mathrm{m/s}$，弱海洋EGG与弱大气GG）。实线为复光场，空心标记为同一组相位的MC结果，点线为无RIS直达链路，粗线为明显最优方法}
 \label{fig:c5_main}
 \end{figure}
 
 图\ref{fig:c5_main}给出了主条件下的 ABER 和 OP。各 RIS 方案的 MC 标记点都落在复光场曲线上，说明第四章的复光场模型在整个功率范围内给出了与独立 MC 一致的链路统计。
 
-RIS 方案相对直达链路的增益最为显著。直达链路在 90\,dBm 时 ABER 仍约为 $8\times10^{-3}$、OP 约为 $2\times10^{-2}$，在仿真功率范围内达不到 $10^{-3}$；Robust ABER 达到 ABER $=10^{-3}$ 只需约 42\,dBm，Robust OP 达到 OP $=10^{-3}$ 约需 48\,dBm，RIS 带来的功率增益超过 48\,dB。
+RIS 方案相对直达链路的增益最为显著。直达链路在 90\,dBm 时 ABER 约为 $5\times10^{-2}$、OP 约为 $10^{-1}$，在仿真功率范围内达不到 $10^{-3}$；Robust ABER 达到 ABER $=10^{-3}$ 约需 43.5\,dBm，Robust OP 达到 OP $=10^{-3}$ 约需 50\,dBm，RIS 带来的功率增益超过 40\,dB。
 
-在 RIS 方案之间，达到 ABER $=10^{-3}$ 所需的发射功率依次约为：Robust ABER 42\,dBm，Flat top 42.7\,dBm，Steering-only 48.5\,dBm，Max mean power 56\,dBm；达到 OP $=10^{-3}$ 依次约为：Robust OP 48\,dBm，Flat top 49\,dBm，Steering-only 55\,dBm，Max mean power 62\,dBm。Robust ABER/OP 与 Flat top 相差不到 1\,dB，两者共同构成最优的一组，比 Steering-only 低约 6.5\,dB，比 Max mean power 低约 14\,dB，比直达链路低 48\,dB 以上。
+在 RIS 方案之间，达到 ABER $=10^{-3}$ 所需的发射功率依次约为：Robust ABER 43.5\,dBm，Flat top 45\,dBm，Steering-only 48.5\,dBm，Max mean power 64\,dBm；达到 OP $=10^{-3}$ 依次约为：Robust OP 50\,dBm，Flat top 51.5\,dBm，Steering-only 55\,dBm，Max mean power 70\,dBm。Robust ABER/OP 比 Flat top 低约 1.5\,dB，比 Steering-only 低约 5\,dB，比 Max mean power 低约 20\,dB，在两个指标上都被判定为明显最优方法。
 
-各方案的差别可以从光斑形态解释。Max mean power 的光斑半径约 5\,cm，与孔径半径相当，而每轴 80\,mm 的位置抖动使孔径频繁移出亮斑，接收功率在很宽的范围内波动，平均功率最高，低功率事件也最多；在 20\,dBm 以下的低功率区，它的 ABER 低于 Steering-only，在中高功率区则成为 RIS 方案中最差的一个。Steering-only 的光斑足够宽，抖动不会使孔径离开光斑，但功率被分散到远大于孔径的区域，平均功率偏低。Flat top 和 Robust 的光斑宽度与抖动范围相当，在平均功率和低功率尾部之间取得了平衡；鲁棒光斑的缓慢衰减尾部使孔径偏离较大时仍能收集一定功率，因而在 OP 上比平顶光斑更有优势。
+各方案的差别可以从光斑形态解释。Max mean power 的光斑半径约 8\,cm，与孔径半径相当，等效抖动和预测残差引起的偏移使孔径频繁移出亮斑，接收功率在很宽的范围内波动，平均功率最高，低功率事件也最多；在 20\,dBm 以下的低功率区，它的 ABER 低于 Steering-only，在中高功率区则成为 RIS 方案中最差的一个。Steering-only 的光斑足够宽，抖动不会使孔径离开光斑，但功率被分散到远大于孔径的区域，平均功率偏低。Flat top 和 Robust 的宽度由等效抖动和信噪比直接确定，在平均功率和低功率尾部之间取得了平衡；鲁棒光斑的缓慢衰减尾部使孔径偏离较大时仍能收集一定功率，平顶光斑越过边缘后功率骤降，因而鲁棒光斑在两个指标上都更有优势。
 
 高功率区的 ABER 和 OP 分别趋于约 $1.8\times10^{-5}$ 和 $3.6\times10^{-5}$ 的平台，平台由视场失收概率 $p_F=Q_1(1,5.2)\approx3.6\times10^{-5}$ 决定（式(\ref{eq:c5_floor})），与链路方案无关。
 
@@ -235,11 +240,11 @@ RIS 方案相对直达链路的增益最为显著。直达链路在 90\,dBm 时 
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=0.9\textwidth]{c5/dyn_fig3_turbulence.png}
-\caption{弱/强海洋EGG与弱/强大气GG组合下的ABER与OP（$z=30\,\mathrm m$，$U=9\,\mathrm{m/s}$）。实线为弱大气湍流，虚线为强大气湍流；粗线为该湍流组合下的明显最优方法}
+\caption{弱/强海洋EGG与弱/强大气GG组合下的ABER与OP（$z=30\,\mathrm m$，$U=9\,\mathrm{m/s}$）。实线为弱大气湍流，虚线为强大气湍流}
 \label{fig:c5_turb}
 \end{figure}
 
-图\ref{fig:c5_turb}给出了主条件下四种湍流组合的结果，每组湍流都重新按式(\ref{eq:c5_objectives})选择相位。强大气湍流使各条曲线右移并变缓，强海洋湍流的 EGG 指数分量带来更多深衰落，曲线同样右移。湍流强度改变了达到目标所需的功率，但不改变方案之间的排序：在四种组合下，Robust ABER/OP 与 Flat top 始终位于最左侧，其后依次为 Steering-only、Max mean power 和直达链路。强海洋湍流下，鲁棒光斑的优势进一步扩大，在 OP 上领先 Flat top 超过 1\,dB，被判定为明显最优方法。这说明鲁棒光斑减少的低功率事件来自几何抖动，与湍流衰落相互独立，在衰落更深时仍然有效。
+图\ref{fig:c5_turb}给出了主条件下四种湍流组合的结果，每组湍流都按各自的衰落统计重新求最优宽度。强大气湍流使各条曲线右移并变缓；强海洋湍流的 EGG 指数分量带来更多深衰落，曲线同样右移。湍流强度改变了达到目标所需的功率，但不改变方案之间的排序：在四种组合下，Robust ABER/OP 始终位于最左侧，其后依次为 Flat top、Steering-only、Max mean power 和直达链路。这说明鲁棒光斑减少的低功率事件来自几何抖动和预测残差，与湍流衰落相互独立，在衰落更深时仍然有效。
 
 \subsection{接收距离与风速的影响}
 
@@ -264,20 +269,59 @@ RIS 方案相对直达链路的增益最为显著。直达链路在 90\,dBm 时 
 \label{fig:c5_required}
 \end{figure}
 
-图\ref{fig:c5_grid_aber}和图\ref{fig:c5_grid_op}给出了 4 个接收距离与 3 个风速组合下的 ABER 和 OP，每个格子有各自的冻结位姿和各自的共同接收机。图\ref{fig:c5_required}把每条曲线达到 $10^{-3}$ 所需的发射功率汇总为距离的函数。
+图\ref{fig:c5_grid_aber}和图\ref{fig:c5_grid_op}给出了 4 个接收距离与 3 个风速组合下的 ABER 和 OP，每个格子有各自的冻结位姿、预测位姿和共同接收机。图\ref{fig:c5_required}把每条曲线达到 $10^{-3}$ 所需的发射功率汇总为距离的函数。
 
-Robust ABER/OP 与 Flat top 所需的功率几乎不随接收距离变化：Robust 达到 ABER $=10^{-3}$ 约需 42\,dBm、达到 OP $=10^{-3}$ 约需 48\,dBm，Flat top 比其高 0.5--1\,dB。原因在于每个单元的目标落点按接收距离单独计算，相位设计吸收了传播距离带来的展宽，光斑尺寸始终保持在与抖动匹配的宽度。Steering-only 的光斑随距离按发散角线性增大，所需功率随距离持续上升：达到 ABER $=10^{-3}$ 所需功率从 10\,m 处的约 42.5\,dBm 增加到 20\,m 处的约 45.5\,dBm、30\,m 处的约 48.5\,dBm 和 50\,m 处的约 55.5\,dBm。10\,m 处 Steering-only 的光斑尺寸恰好与抖动范围相当，因此与最优方法接近；距离增大后，最优方法相对 Steering-only 的增益依次扩大到约 3.5、6.5 和 13.5\,dB。Max mean power 在各距离上都需要 54--56\,dBm（ABER）和 60--62\,dBm（OP），比最优方法高 12--14\,dB；在 50\,m 处它与 Steering-only 相近，二者分别代表过窄和过宽两个极端。
+风速 3 和 9\,m/s 时，Robust ABER/OP 所需的功率随接收距离缓慢增加：达到 ABER $=10^{-3}$ 从 10\,m 处的约 42\,dBm 增加到 50\,m 处的约 44--45.5\,dBm，达到 OP $=10^{-3}$ 从约 48\,dBm 增加到约 50.5--51.5\,dBm，Flat top 比其高 0.5--3\,dB。原因在于每个单元的目标落点按接收距离单独计算，相位设计吸收了传播距离带来的展宽；剩余的缓慢增长来自预测残差，姿态残差引起的光斑偏移与有效高度成正比，距离越大，等效抖动越大，最优光斑越宽。Steering-only 的光斑随距离按发散角线性增大，所需功率随距离持续上升：9\,m/s 时达到 ABER $=10^{-3}$ 所需功率从 10\,m 处的约 42.5\,dBm 增加到 20\,m 处的约 45.5\,dBm、30\,m 处的约 48.5\,dBm 和 50\,m 处的约 56\,dBm。10\,m 处 Steering-only 的光斑尺寸恰好与抖动范围相当，因此与最优方法接近；距离增大后，最优方法相对 Steering-only 的增益依次扩大到约 3、5 和 10.5\,dB。Max mean power 在各距离上都需要 58--68\,dBm（ABER）和 64--74\,dBm（OP），比最优方法高 16--22\,dB。
 
-直达链路只在近距离可用：达到 ABER $=10^{-3}$ 在 10\,m 处约需 76\,dBm，20\,m 处约需 83\,dBm，30\,m 和 50\,m 处在 90\,dBm 以内达不到；达到 OP $=10^{-3}$ 在 10\,m 处约需 82\,dBm。与之相比，最优 RIS 方法在 10\,m 处节省约 34\,dB，20\,m 处节省约 41\,dB，在 30\,m 及以上的距离把不可用的链路变为可用。
+风速 12\,m/s 时，RIS 的运动幅度和运动速率都显著增大，预测残差随之增大，等效抖动成为光斑宽度的主导因素。Robust ABER/OP 达到 ABER $=10^{-3}$ 所需的功率从 10\,m 处的约 43\,dBm 增加到 50\,m 处的约 53.5\,dBm，最优光斑展宽到与 Steering-only 相近的尺度，二者在 10--30\,m 内相差不到 0.5\,dB，在 50\,m 处鲁棒光斑仍低约 2\,dB。Flat top 受影响最大，在 50\,m 处比 Robust 高约 11\,dB（ABER）：平顶光斑边缘陡降，孔径偏出边缘后功率骤减，而鲁棒光斑的宽尾使性能随等效抖动平稳退化。曲线上的台阶来自最优宽度在相邻合成相位之间的切换。
 
-风速对 RIS 方案的影响很小，三个风速下各方案的所需功率曲线基本重合。这一结果来自两方面：发射机跟踪 RIS，保证面板在各个海况下都被完整照亮；相位在冻结位姿下设计，RIS 的倾斜和漂移被相位设计吸收，接收机始终位于各单元的可达范围内。这正是第三章预测调相的作用：只要位姿可以预测，RIS 的米级运动不会转化为接收端的指向损失。直达链路的所需功率则随海面形态略有变化，因为到达接收机的光强取决于冻结海面上坡度合适的局部区域。
+直达链路只在近距离可用：达到 ABER $=10^{-3}$ 在 10\,m 处约需 73--76\,dBm，20\,m 处约需 81--82\,dBm，30\,m 和 50\,m 处在 90\,dBm 以内达不到；达到 OP $=10^{-3}$ 只在 9 和 12\,m/s 的 10\,m 处以约 79--81\,dBm 达到。与之相比，最优 RIS 方法在 10\,m 处节省约 30--34\,dB，在 20\,m 处节省约 36--40\,dB，在 30\,m 及以上的距离把不可用的链路变为可用。
+
+\subsection{接收机的服务区域}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{c5/dyn_fig8_service_region.png}
+\caption{$z=30\,\mathrm m$ 处固定接收机的服务区域。横纵轴为世界坐标中的出射方向余弦，色标为 60\,s 内接收方向位于可达锥内的时间比例，白色实线、虚线分别为可用度 99\% 和 95\% 的区域边界；方块为静水可达锥边缘的接收机，五角星为推荐的接收机方向}
+\label{fig:c5_service}
+\end{figure}
+
+前述结果对每个冻结时刻按该时刻的可达锥布置接收机。实际系统中接收机固定在世界坐标中，而 RIS 的倾斜使可达锥随时间移动。对固定的接收方向 $\mathbf s$，统计 60\,s 记录中 400 个时刻里 $\mathbf s$ 位于覆盖 99.9\% 入射功率单元的公共可达锥内的比例，记为可用度；同时要求在该方向上沿用参考方向的最优宽度时功率代价不超过 0.5\,dB，并且由 Fresnel 透射和面积投影引起的额外损耗不超过 3\,dB。满足这些条件且可用度不低于 95\% 的方向构成服务区域，以等面积圆锥半角 $\theta_{95}$ 表示其大小。
+
+图\ref{fig:c5_service}给出了 30\,m 处的服务区域。风速 3\,m/s 时 RIS 基本保持水平，可达锥几乎不动，服务区域的等效半角 $\theta_{95}=14.0^\circ$，静水可达锥边缘的接收机方向位于服务区域的边界上；风速 9\,m/s 时可达锥随面板倾斜而摆动，服务区域收缩到 $\theta_{95}=9.1^\circ$，并向可达锥中部移动；风速 12\,m/s 时可达锥的摆动超过其自身宽度，没有任何固定方向能在 95\% 的时间内都可达，可用度最高的方向约为 80\%--90\%。因此，风速升高后接收机应从静水可达锥边缘移向推荐方向，即可用度高、额外损耗小的可达锥中部；在高海况下，除了预测调相以外，还需要接收端的跟踪或多 RIS 协同来维持连续覆盖。
+
+\subsection{调相时延与位姿预测的影响}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{c5/dyn_fig9_delay_prediction.png}
+\caption{调相时延与位姿预测的影响（$U=9\,\mathrm{m/s}$）。(a) 各预测器的样本外均方根姿态误差随预测时长的变化；(b) $z=30\,\mathrm m$ 处由等效抖动引起的 OP $=10^{-3}$ 所需功率代价}
+\label{fig:c5_delay}
+\end{figure}
+
+图\ref{fig:c5_delay}比较了第\ref{sec:c3_predictive}节的各预测器在三档预测时长下的表现。图(a)为样本外回测的均方根姿态误差，图(b)为相对零时延（等效抖动只含接收端抖动）时 Robust OP 达到 OP $=10^{-3}$ 所需功率的增加量，由第三章的链路预算模型计算。
+
+不作预测时，姿态误差随时延近似线性增长，15.2、42.0 和 68.9\,ms 时分别约为 $0.28^\circ$、$0.73^\circ$ 和 $1.2^\circ$，对应 1.0、4.2 和 7.1\,dB 的功率代价。AR、VFF-AR、CA 和自动选择四种方法的误差几乎重合，分别约为 $0.09^\circ$、$0.19^\circ$ 和 $0.36^\circ$，比不作预测降低 3--4 倍，功率代价降到 0.15、0.8 和 2.3\,dB。CV 外推忽略了加速度，误差介于二者之间；谐波回归在 15.2\,ms 时误差甚至高于不作预测，在各时长下都明显高于 AR 类方法，说明在 0.1\,s 以内的短时预测中，局部动力学模型比全局频率模型更有效。中值档时延下，自动选择的预测器把时延的功率代价控制在 1\,dB 以内，这是本章各结果采用的工作点；液晶响应取上限 60\,ms 时代价升至约 2.3\,dB，可见缩短液晶响应时间是进一步提升动态链路性能最直接的途径。
+
+\subsection{水池实测运动下的预测调相}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{c5/dyn_fig10_onedrive_validation.png}
+\caption{水池实测浮体运动下的预测调相（按 1:96 Froude 相似律换算到原型尺度）。(a) 百年一遇极端波工况 EX01 下各预测器的均方根姿态误差；(b) $h=42.0\,\mathrm{ms}$、$z=30\,\mathrm m$ 时各工况的 OP $=10^{-3}$ 所需功率代价}
+\label{fig:c5_onedrive}
+\end{figure}
+
+为检验预测调相对模型以外运动的适用性，采用公开的半潜式浮式平台水池试验数据\citing{niosi2025onedrive}中的六自由度运动记录，包括风速 3、9、25\,m/s 对应的三个运行海况和两个百年一遇的极端波海况。试验模型缩尺比为 1:96，按 Froude 相似律把长度乘以 96、时间乘以 $\sqrt{96}$，角度保持不变，换算到原型尺度后作为 RIS 的运动输入，每段记录约 73\,s。原始记录在原型尺度下的采样率约为 10.2\,Hz，预测器只使用截至预测时刻的原始样本，并在其上插值生成 200\,Hz 的传感器序列，保证了严格的因果性。评估时刻取各记录后段角速度最大的时刻，即对预测最不利的瞬间。
+
+图\ref{fig:c5_onedrive}给出了结果。极端波工况 EX01 下，AR、VFF-AR、谐波回归和自动选择的均方根姿态误差约为 $0.035^\circ$--$0.045^\circ$，不作预测时约为 $0.085^\circ$；大型平台的运动周期长、加速度小，各预测器的误差都低于 RIS\_float 模型的结果。在 42.0\,ms 时延、30\,m 接收距离下，自动选择预测器在三个运行海况中的功率代价接近零，在两个极端波海况中不超过 0.4\,dB；不作预测时极端波工况的代价达到 1.3\,dB。CA 外推在短窗内估计二阶导数，对采样间隔较大的数据放大了传感器噪声，代价约 2.3\,dB；谐波回归在两个极端波工况下的代价达到 1.7 和 6.2\,dB，因为突发的大波破坏了平稳谐波假设。自动选择在样本外回测中避开了这两类方法，在所有工况下都接近最优，说明以回测误差自适应选择预测器的做法在模型以外的真实浮体运动上同样有效。
 
 \subsection{最优方法}
 
-综合图\ref{fig:c5_main}--图\ref{fig:c5_required}，在 Flat top、Robust ABER/OP 和 Max mean power 三个优化方案中，Robust ABER/OP 与 Flat top 是明显优于其他方案的两个方法：二者之间相差不到 1\,dB，在全部 12 个条件和四种湍流组合下都位于性能最好的一组；在 $z\ge20\,\mathrm m$ 时，二者所需的发射功率比 Steering-only、Max mean power 和直达链路都低约 3\,dB 及以上，在主条件下分别低约 6.5、14 和 48\,dB 以上。两者之中 Robust ABER/OP 在每个条件下都略优，在强海洋湍流下的 OP 指标上领先超过 1\,dB，是本文推荐的相位方案。Max mean power 虽然平均接收功率最高，却因低功率事件多而成为 RIS 方案中可靠性最差的一个，这说明在存在接收端抖动的水空链路中，相位设计的目标应当是接收功率分布的低功率尾部，而不是平均功率。
+综合图\ref{fig:c5_main}--图\ref{fig:c5_onedrive}，在 Flat top、Robust ABER/OP 和 Max mean power 三个优化方案中，Robust ABER/OP 是性能最好的方法：在主条件下比 Flat top 低约 1.5\,dB、比 Steering-only 低约 5\,dB、比 Max mean power 低约 20\,dB，比直达链路低 40\,dB 以上，在四种湍流组合下排序不变；风速 3 和 9\,m/s 时，它比 Flat top 低 0.5--3\,dB，在 $z\ge20\,\mathrm m$ 时比 Steering-only 低 3--10.5\,dB；风速 12\,m/s 时，它的光斑随等效抖动展宽，性能与 Steering-only 相当，比 Flat top 最多低约 11\,dB。鲁棒光斑的优势在于性能随等效抖动平稳退化：等效抖动小时，它像会聚光斑一样集中功率；等效抖动大时，它自动展宽为宽光斑。Max mean power 虽然平均接收功率最高，却因低功率事件多而成为 RIS 方案中可靠性最差的一个，这说明在存在接收端抖动和预测残差的水空链路中，相位设计的目标应当是接收功率分布的低功率尾部，而不是平均功率。
 
 \section{本章小结}
 
-本章在冻结的动态海面下评估了 RIS 对水空直接链路性能的增强。对风速 3、9、12\,m/s 和接收距离 10--50\,m 的 12 个条件，无 RIS 直达链路以粗糙海面 MC 计算，Steering-only、Flat top、Robust ABER/OP 和 Max mean power 四个 RIS 方案以第四章的复光场计算并由独立 MC 验证；五条链路在同一冻结海面下共用同一个位于 RIS 可达范围内的接收机和同一组抖动样本，接收端联合计及位置抖动、角度误差、倾斜有限孔径、有限视场和 EGG--Gamma-Gamma 联合衰落。
+本章在冻结的动态海面下评估了 RIS 对水空直接链路性能的增强。对风速 3、9、12\,m/s 和接收距离 10--50\,m 的 12 个条件，RIS 相位按 42.0\,ms 调相时延之前的因果位姿预测设计、在真实位姿下工作，平顶与鲁棒光斑的宽度由等效抖动和链路预算直接求出；无 RIS 直达链路以粗糙海面 MC 计算，四个 RIS 方案以第四章的复光场计算并由独立 MC 验证；五条链路在同一冻结海面下共用同一个位于 RIS 可达范围内的接收机和同一组抖动样本，接收端联合计及位置抖动、角度误差、倾斜有限孔径、有限视场和 EGG--Gamma-Gamma 联合衰落。
 
-数值结果表明：RIS 把光从直射方向拉到接收机并把光斑控制到与抖动相当的尺寸，主条件下视场内平均增益比直达链路高约 45\,dB；直达链路在 30\,m 及以上距离、90\,dBm 以内达不到 $10^{-3}$ 的 ABER 和 OP，最优 RIS 方法只需约 42\,dBm（ABER）和 48\,dBm（OP），且所需功率几乎不随接收距离和风速变化；Robust ABER/OP 与 Flat top 是明显优于其他方案的两个方法，在 $z\ge20\,\mathrm m$ 时比 Steering-only 低 3.5--13.5\,dB，在各距离上比 Max mean power 低 12--14\,dB，其中 Robust ABER/OP 在每个条件下都略优，在强海洋湍流下的 OP 上领先超过 1\,dB；湍流强度改变所需功率，不改变方案排序。静水机理分析进一步表明：相位调制相对未调相 RIS 带来约 40\,dB 的增益；最优光斑半径随位置抖动标准差近似线性增大，约为其 2.4--2.9 倍；以平均功率为目标的聚焦光斑在大抖动下的误码率比鲁棒光斑高约一个数量级；角度误差主要通过视场失收形成与光斑形状无关的误码平台；入射角超过裸水面临界角后，RIS 是唯一可用的上行通道。
+数值结果表明：RIS 把光从直射方向拉到接收机，把光斑控制到与等效抖动相当的尺寸，主条件下视场内平均增益比直达链路高约 45\,dB；直达链路在 30\,m 及以上距离、90\,dBm 以内达不到 $10^{-3}$ 的 ABER 和 OP，Robust ABER/OP 在主条件下只需约 43.5\,dBm（ABER）和 50\,dBm（OP），是明显最优的方法，比 Flat top、Steering-only 和 Max mean power 分别低约 1.5、5 和 20\,dB；湍流强度改变所需功率，不改变方案排序；风速 12\,m/s 时预测残差增大，鲁棒光斑展宽到与 Steering-only 相当，而平顶光斑在 50\,m 处的性能损失达约 11\,dB。服务区域分析表明，固定接收机在 95\% 时间内可达的等效半角从 3\,m/s 时的 $14.0^\circ$ 收缩到 9\,m/s 时的 $9.1^\circ$，接收机应随风速升高移向可达锥中部。时延分析表明，自动选择的位姿预测器把姿态误差降低 3--4 倍，中值时延下的功率代价不超过 1\,dB；在 1:96 Froude 换算的水池实测运行波与极端波运动上，该预测器的功率代价不超过 0.4\,dB。
