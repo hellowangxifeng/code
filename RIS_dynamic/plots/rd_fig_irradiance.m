@@ -3,7 +3,7 @@ function files = rd_fig_irradiance(R,o)
 %   One frozen sea instant, one RX plane. Every panel is centred on the
 %   common receiver (cm); colour = log10 irradiance on ONE scale for all
 %   panels, so the gain of RIS modulation over the no-RIS link is visible.
-%   Direct: MC through the rough surface; RIS designs: complex field
+%   No-RIS Direct (Nennouche et al., IEEE PJ 2026): MC through the rough surface; RIS designs: complex field
 %   (ballistic Fresnel/CZT + scattered halo), the designs picked at the
 %   design power with the main fading row. Solid circle: RX aperture;
 %   dashed ellipse: second-moment spot waist (RIS_phase eq. 70).

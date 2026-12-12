@@ -44,8 +44,8 @@ key = gobjects(1,numel(atmospheres));
 for j = 1:numel(atmospheres)
     key(j) = plot(ax,NaN,NaN,['k' styles{min(j,numel(styles))}],'LineWidth',o.lineWidth);
 end
-rd_fig_legend(layout,[h,key],[R.schemeNames,strcat({'GG '},atmospheres)],o,4);
-title(layout,sprintf('z = %g m, U = %g m/s (Direct: dotted / dash-dot)',q.distanceM,q.wind), ...
+rd_fig_legend(layout,[h,key],[R.schemeNames,strcat({'GG '},atmospheres)],o,3);
+title(layout,sprintf('z = %g m, U = %g m/s (No-RIS Direct: Nennouche = dotted / dash-dot)',q.distanceM,q.wind), ...
     'FontName',o.fontName,'FontSize',o.fontSize);
 files = rd_fig_save(fig,'fig3_turbulence',o);
 end

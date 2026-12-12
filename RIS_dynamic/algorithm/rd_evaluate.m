@@ -11,7 +11,16 @@ nt = size(T,1);
 [~,design] = min(abs(P-c.metrics.designPowerDBm));
 [nz,nw] = size(C);
 keys = {'direct','steering','flat_top','robust_aber','robust_op','max_power'};
-labels = {'Direct (no RIS)','Steering-only','Flat top','Robust ABER','Robust OP','Max mean power'};
+labels = {'No-RIS Direct: Nennouche','Steering-only: Salam','Flat top','Robust ABER','Robust OP','Max mean power'};
+samples = rp_link_samples(c);
+lat = rd_delay('latency',c);
+holdByWind = cell(1,nw);
+for iw = 1:nw
+    qRef = C{1,iw};
+    m = rd_motion(c,qRef.wind,c.ris.seed);
+    [pHold,sHold] = rd_delay('predict',c,m,qRef.pose.timeS,c.delay.profile,'hold');
+    holdByWind{iw} = struct('pred',pHold,'stats',sHold);
+end
 list = cell(nz,nw);
 candidateRows = cell(nz,nw);
 validationRows = cell(nz,nw);
@@ -23,6 +32,23 @@ for iw = 1:nw
         E = q.candidates;
         K = numel(E);
         family = string({E.family});
+        iSteer = find(family=="steering",1);
+        salamHold = struct();
+        if ~isempty(iSteer)
+            hw = holdByWind{iw};
+            J = q.jitter.jacobian;
+            covHold = (c.study.positionSigmaM^2)*eye(2) + ...
+                J*hw.stats.poseCov*J.' + J*hw.stats.rateCov*J.'*(lat.holdS^2/12);
+            sh = rd_salam_hold_gains(c,q,E(iSteer),samples,covHold);
+            E(iSteer).gainField = sh.gainField;
+            E(iSteer).gainMC = sh.gainMC;
+            E(iSteer).outsideMapFraction = sh.outsideMapFraction;
+            salamHold = struct('predictor','hold','latencyProfile',lat.profile, ...
+                'horizonMs',lat.horizonMs,'sigmaHoldIsoM',sh.sigmaHoldIsoM, ...
+                'covHold',sh.covHold,'rmsPosErrorM',hw.stats.rmsPosM, ...
+                'rmsAngleErrorDeg',hw.stats.rmsAngleDeg, ...
+                'freezePosErrorM',hw.pred.posErrorM,'freezeAngleErrorDeg',hw.pred.angleErrorDeg);
+        end
         widths = [E.width];
         spots = [E.spot];
         feasible = [spots.minorRadiusM]>=c.study.minimumWidthM & ...
@@ -74,6 +100,7 @@ for iw = 1:nw
         r.distanceM = q.distanceM; r.wind = q.wind; r.Z = q.Z;
         r.targetXY = q.targetXY; r.rxRay = q.rxRay; r.q0 = q.q0; r.pose = q.pose;
         r.jitter = q.jitter;
+        r.salamHold = salamHold;
         r.directTrajectory = trajs{1};
         r.fovOutageExact = q.fovOutageExact;
         r.family = family; r.width = widths; r.feasible = feasible;
@@ -138,8 +165,16 @@ R.distancesM = c.scene.distancesM;
 R.winds = c.sea.windsMps;
 R.mainIndex = [find(R.distancesM==c.main.distanceM,1),find(R.winds==c.main.windMps,1)];
 R.turbulence = T;
-R.schemeNames = {'Direct (no RIS)','Steering-only','Flat top','Robust ABER/OP','Max mean power'};
-R.schemeShort = {'Dir','Str','Flat','Rob','MaxP'};
+R.schemeNames = {'No-RIS Direct: Nennouche','Steering-only: Salam','Flat top','Robust ABER/OP','Max mean power'};
+R.schemeShort = {'NoRIS','Salam','Flat','Rob','MaxP'};
+R.directBaseline = struct( ...
+    'shortLabel','No-RIS Direct: Nennouche', ...
+    'citation','M. Nennouche, M.-A. Khalighi, A. A. Dowhuszko, and D. Merad, "End-to-End Optical Propagation Modeling for Water-to-Air Channels Under Sea Surface and UAV Effects," IEEE Photonics Journal, vol. 18, no. 3, Art. no. 7301222, June 2026.', ...
+    'alignmentNote','Aligned W2A rough-sea MC direct-link framework evaluated under the identical 532 nm laser, Neumann wave realization, EGG x GG turbulence, and PIN receiver.');
+R.steeringBaseline = struct( ...
+    'shortLabel','Steering-only: Salam', ...
+    'citation','R. Salam, A. Srivastava, V. A. Bohara, and A. Ashok, "An Optical Intelligent Reflecting Surface-Assisted Underwater Wireless Communication System," IEEE Open Journal of the Communications Society, vol. 4, pp. 1774-1786, Aug. 2023.', ...
+    'alignmentNote','Uniform beam-steering OIRS without spot shaping and without sea-surface pose prediction (stale-pose zero-order hold wave-lag covariance Sigma_eff,hold).');
 R.cond = reshape([list{:}],nz,nw);
 R.candidateTable = vertcat(candidateRows{:});
 R.validationTable = vertcat(validationRows{:});

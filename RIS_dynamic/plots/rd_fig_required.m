@@ -2,8 +2,8 @@ function files = rd_fig_required(R,o)
 %RD_FIG_REQUIRED Fig7: transmit power needed to reach the ABER / OP targets.
 %   Rows: ABER target, OP target (c.rank.targets). Columns: wind speeds.
 %   x: RX height; one line per link, main fading row. Links that never
-%   reach the target inside the computed power range are left out (Direct
-%   is usually among them). The vertical gap between lines is the RIS gain.
+%   reach the target inside the computed power range are left out (No-RIS Direct
+%   [Nennouche 2026] is usually among them). The vertical gap between lines is the RIS gain.
 style = rd_fig_style();
 metrics = {'aber','op'};
 targets = R.config.rank.targets;
@@ -34,6 +34,8 @@ for k = 1:2
         rd_fig_tag(ax,sprintf('U = %g m/s',R.winds(iw)),o,'northwest');
     end
 end
-rd_fig_legend(layout,h,R.schemeNames,o,5);
+nCols = min(3,max(2,nw));
+if nw==1, nCols = 1; end
+rd_fig_legend(layout,h,R.schemeNames,o,nCols);
 files = rd_fig_save(fig,'fig7_required_power',o);
 end

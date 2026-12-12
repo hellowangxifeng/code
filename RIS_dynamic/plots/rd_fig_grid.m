@@ -27,7 +27,8 @@ for iw = 1:nw
 end
 names = R.schemeNames;
 names{4} = ['Robust ' label];
-rd_fig_legend(layout,h,names,o,5);
+nCols = min(3,max(2,nz));
+rd_fig_legend(layout,h,names,o,nCols);
 number = 4+strcmp(metric,'op');
 files = rd_fig_save(fig,sprintf('fig%d_%s_distance_wind',number,lower(metric)),o);
 end

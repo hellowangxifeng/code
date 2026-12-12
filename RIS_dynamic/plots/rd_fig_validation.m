@@ -7,7 +7,7 @@ function files = rd_fig_validation(R,o)
 %       through the receiver: complex field (lines) versus MC (markers).
 style = rd_fig_style();
 T = R.candidateTable;
-[fig,layout] = rd_fig_new(1,2,o,3.0,2.7);
+[fig,layout] = rd_fig_new(1,2,o,3.25,2.75);
 ax = nexttile(layout);
 hold(ax,'on');
 ok = T.meanGainField>0 & T.meanGainMC>0;
@@ -17,7 +17,7 @@ V = R.validationTable;
 schemes = ["steering","flat_top","robust_aber","robust_op","max_power"];
 color = [2 3 4 4 5];
 marker = {'s','^','o','v','d'};
-names = {'Steering-only','Flat top','Robust ABER','Robust OP','Max mean power'};
+names = {'Steering-only: Salam','Flat top','Robust ABER','Robust OP','Max mean power'};
 for j = 1:numel(schemes)
     use = V.scheme==schemes(j) & V.meanGainField>0 & V.meanGainMC>0;
     plot(ax,V.meanGainField(use),V.meanGainMC(use),marker{j},'Color',style.colors(color(j),:), ...
@@ -68,7 +68,7 @@ grid(ax,'on');
 xlabel(ax,'x - x_{RX} (cm)');
 ylabel(ax,'irradiance (W m^{-2})');
 legend(ax,'Location','southoutside','Box','off','NumColumns',2,'FontName',o.fontName, ...
-    'FontSize',o.fontSize-1);
+    'FontSize',o.fontSize-1.8);
 rd_fig_tag(ax,sprintf('z = %g m, U = %g m/s',q.distanceM,q.wind),o,'northeast');
 files = rd_fig_save(fig,'fig6_field_vs_mc',o);
 end
